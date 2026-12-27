@@ -14,9 +14,11 @@ import '../../core/widgets/section_header.dart';
 import '../../data/services/gemini_food_service.dart' show kGeminiKeyUrl;
 import '../../domain/hydration.dart';
 import '../../domain/nutrition.dart';
+import '../../domain/reminders.dart';
 import '../../state/hydration_providers.dart';
 import '../../state/nutrition_providers.dart';
 import '../../state/providers.dart';
+import '../../state/reminder_providers.dart';
 import '../../state/settings_controller.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -73,6 +75,22 @@ class SettingsScreen extends ConsumerWidget {
 
     if (key != null) {
       await ref.read(settingsProvider.notifier).setGeminiApiKey(key);
+    }
+  }
+
+  /// Unmuting is the moment to ask for the permission: the user has just
+  /// said they want these notifications.
+  Future<void> _setReminder(
+    WidgetRef ref,
+    Future<void> Function(bool) save,
+    bool value,
+  ) async {
+    await save(value);
+    if (!value) return;
+    final bool? allowed =
+        ref.read(notificationPermissionProvider).valueOrNull;
+    if (allowed != true) {
+      await ref.read(notificationPermissionProvider.notifier).request();
     }
   }
 
@@ -247,6 +265,19 @@ class SettingsScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 24),
 
+        const SectionHeader(title: 'Reminders'),
+        FadeIn(
+          delay: const Duration(milliseconds: 130),
+          child: _RemindersCard(
+            settings: settings,
+            onHydration: (bool v) =>
+                _setReminder(ref, controller.setHydrationReminder, v),
+            onNutrition: (bool v) =>
+                _setReminder(ref, controller.setNutritionReminder, v),
+          ),
+        ),
+        const SizedBox(height: 24),
+
         const SectionHeader(title: 'Display'),
         FadeIn(
           delay: const Duration(milliseconds: 140),
@@ -386,6 +417,92 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Evening nudges for water and protein, each with its own time.
+class _RemindersCard extends ConsumerWidget {
+  const _RemindersCard({
+    required this.settings,
+    required this.onHydration,
+    required this.onNutrition,
+  });
+
+  final AppSettings settings;
+  final ValueChanged<bool> onHydration;
+  final ValueChanged<bool> onNutrition;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final SettingsController controller = ref.read(settingsProvider.notifier);
+    final bool anyOn = settings.hydrationReminder || settings.nutritionReminder;
+    // valueOrNull keeps the last answer while a resume re-reads it, so the
+    // banner does not flicker out and back in.
+    final bool blocked =
+        ref.watch(notificationPermissionProvider).valueOrNull == false;
+
+    String timeFor(ReminderKind kind) =>
+        MaterialLocalizations.of(context).formatTimeOfDay(
+          TimeOfDay(hour: 24 - settings.reminderLeadHoursFor(kind), minute: 0),
+          alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+        );
+
+    Widget hoursStepper(ReminderKind kind, String title) {
+      final int hours = settings.reminderLeadHoursFor(kind);
+      return _StepperRow(
+        title: title,
+        subtitle: 'Hours before the day resets at midnight',
+        value: '$hours h',
+        valueWidth: 48,
+        onMinus: () => controller.setReminderLeadHours(kind, hours - 1),
+        onPlus: () => controller.setReminderLeadHours(kind, hours + 1),
+      );
+    }
+
+    return GlassCard(
+      padding: const EdgeInsets.fromLTRB(18, 6, 18, 10),
+      child: Column(
+        children: <Widget>[
+          if (anyOn && blocked) ...<Widget>[
+            _ActionRow(
+              icon: Icons.notifications_off_rounded,
+              accent: AppColors.warning,
+              title: 'Notifications are blocked',
+              subtitle: 'Tap to allow, or turn them on for FitPulse in '
+                  'Android settings',
+              onTap: () =>
+                  ref.read(notificationPermissionProvider.notifier).request(),
+            ),
+            const Divider(height: 12),
+          ],
+          _SwitchRow(
+            title: 'Hydration reminder',
+            subtitle: settings.hydrationReminder
+                ? 'At ${timeFor(ReminderKind.hydration)} if you are short of '
+                    '${formatWaterMl(settings.waterGoalMl)}'
+                : 'Muted',
+            value: settings.hydrationReminder,
+            onChanged: onHydration,
+          ),
+          // The time only matters while the reminder is on, so it is only
+          // offered then - a muted reminder stays a single quiet row.
+          if (settings.hydrationReminder)
+            hoursStepper(ReminderKind.hydration, 'Water reminder time'),
+          const Divider(height: 22),
+          _SwitchRow(
+            title: 'Nutrition reminder',
+            subtitle: settings.nutritionReminder
+                ? 'At ${timeFor(ReminderKind.nutrition)} if you are under '
+                    '${settings.macroTargets.proteinG.round()} g protein'
+                : 'Muted',
+            value: settings.nutritionReminder,
+            onChanged: onNutrition,
+          ),
+          if (settings.nutritionReminder)
+            hoursStepper(ReminderKind.nutrition, 'Nutrition reminder time'),
+        ],
+      ),
     );
   }
 }

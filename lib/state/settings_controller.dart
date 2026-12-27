@@ -3,11 +3,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domain/hydration.dart';
 import '../domain/nutrition.dart';
+import '../domain/reminders.dart';
 
 /// Injected in `main()` once SharedPreferences has loaded.
 final Provider<SharedPreferences> sharedPreferencesProvider =
     Provider<SharedPreferences>(
-  (_) => throw UnimplementedError('sharedPreferencesProvider must be overridden'),
+  (_) =>
+      throw UnimplementedError('sharedPreferencesProvider must be overridden'),
 );
 
 class AppSettings {
@@ -23,6 +25,10 @@ class AppSettings {
     required this.macroTargets,
     required this.waterGoalMl,
     required this.waterPresetsMl,
+    required this.hydrationReminder,
+    required this.nutritionReminder,
+    required this.hydrationReminderLeadHours,
+    required this.nutritionReminderLeadHours,
   });
 
   final String userName;
@@ -47,6 +53,23 @@ class AppSettings {
 
   /// What each pinned quick-add slot logs, in [kWaterPresetLabels] order.
   final List<int> waterPresetsMl;
+
+  /// Evening nudge when the water goal is not reached. Off until the user
+  /// turns it on, which is also when Android's permission prompt appears.
+  final bool hydrationReminder;
+
+  /// Evening nudge when the protein target is not reached. Off by default.
+  final bool nutritionReminder;
+
+  /// How many hours before the midnight reset each nudge fires. Separate, so
+  /// water can come at 22:00 while the protein nudge comes earlier.
+  final int hydrationReminderLeadHours;
+  final int nutritionReminderLeadHours;
+
+  int reminderLeadHoursFor(ReminderKind kind) => switch (kind) {
+        ReminderKind.hydration => hydrationReminderLeadHours,
+        ReminderKind.nutrition => nutritionReminderLeadHours,
+      };
 
   /// Compiled in for developer builds with
   /// `flutter run --dart-define=GEMINI_API_KEY=...`. Never committed, and the
@@ -75,6 +98,10 @@ class AppSettings {
     macroTargets: MacroTargets.fallback,
     waterGoalMl: defaultWaterGoalMl,
     waterPresetsMl: kDefaultWaterPresetsMl,
+    hydrationReminder: false,
+    nutritionReminder: false,
+    hydrationReminderLeadHours: kDefaultReminderLeadHours,
+    nutritionReminderLeadHours: kDefaultReminderLeadHours,
   );
 
   AppSettings copyWith({
@@ -89,6 +116,10 @@ class AppSettings {
     MacroTargets? macroTargets,
     int? waterGoalMl,
     List<int>? waterPresetsMl,
+    bool? hydrationReminder,
+    bool? nutritionReminder,
+    int? hydrationReminderLeadHours,
+    int? nutritionReminderLeadHours,
   }) {
     return AppSettings(
       userName: userName ?? this.userName,
@@ -102,6 +133,12 @@ class AppSettings {
       macroTargets: macroTargets ?? this.macroTargets,
       waterGoalMl: waterGoalMl ?? this.waterGoalMl,
       waterPresetsMl: waterPresetsMl ?? this.waterPresetsMl,
+      hydrationReminder: hydrationReminder ?? this.hydrationReminder,
+      nutritionReminder: nutritionReminder ?? this.nutritionReminder,
+      hydrationReminderLeadHours:
+          hydrationReminderLeadHours ?? this.hydrationReminderLeadHours,
+      nutritionReminderLeadHours:
+          nutritionReminderLeadHours ?? this.nutritionReminderLeadHours,
     );
   }
 }
@@ -121,6 +158,12 @@ class SettingsController extends Notifier<AppSettings> {
   static const String _kFat = 'target_fat_g';
   static const String _kWater = 'target_water_ml';
   static const String _kWaterPresets = 'water_presets_ml';
+  static const String _kHydrationReminder = 'hydration_reminder';
+  static const String _kNutritionReminder = 'nutrition_reminder';
+  static const String _kHydrationReminderLead =
+      'hydration_reminder_lead_hours';
+  static const String _kNutritionReminderLead =
+      'nutrition_reminder_lead_hours';
 
   SharedPreferences get _prefs => ref.read(sharedPreferencesProvider);
 
@@ -142,10 +185,19 @@ class SettingsController extends Notifier<AppSettings> {
         carbsG: prefs.getDouble(_kCarbs) ?? MacroTargets.fallback.carbsG,
         fatG: prefs.getDouble(_kFat) ?? MacroTargets.fallback.fatG,
       ),
-      waterGoalMl:
-          prefs.getInt(_kWater) ?? AppSettings.defaultWaterGoalMl,
+      waterGoalMl: prefs.getInt(_kWater) ?? AppSettings.defaultWaterGoalMl,
       waterPresetsMl: waterPresetsFrom(prefs.getStringList(_kWaterPresets)),
+      hydrationReminder: prefs.getBool(_kHydrationReminder) ?? false,
+      nutritionReminder: prefs.getBool(_kNutritionReminder) ?? false,
+      hydrationReminderLeadHours: _leadHours(prefs, _kHydrationReminderLead),
+      nutritionReminderLeadHours: _leadHours(prefs, _kNutritionReminderLead),
     );
+  }
+
+  static int _leadHours(SharedPreferences prefs, String key) {
+    return (prefs.getInt(key) ?? kDefaultReminderLeadHours)
+        .clamp(kMinReminderLeadHours, kMaxReminderLeadHours)
+        .toInt();
   }
 
   Future<void> completeOnboarding(String name) async {
@@ -223,6 +275,31 @@ class SettingsController extends Notifier<AppSettings> {
       <String>[for (final int value in next) '$value'],
     );
     state = state.copyWith(waterPresetsMl: next);
+  }
+
+  Future<void> setHydrationReminder(bool value) async {
+    await _prefs.setBool(_kHydrationReminder, value);
+    state = state.copyWith(hydrationReminder: value);
+  }
+
+  Future<void> setNutritionReminder(bool value) async {
+    await _prefs.setBool(_kNutritionReminder, value);
+    state = state.copyWith(nutritionReminder: value);
+  }
+
+  /// Hours before midnight [kind]'s reminder fires, 1 to 6: late enough that
+  /// the day is mostly done, early enough to still do something about it.
+  Future<void> setReminderLeadHours(ReminderKind kind, int hours) async {
+    final int clamped =
+        hours.clamp(kMinReminderLeadHours, kMaxReminderLeadHours).toInt();
+    switch (kind) {
+      case ReminderKind.hydration:
+        await _prefs.setInt(_kHydrationReminderLead, clamped);
+        state = state.copyWith(hydrationReminderLeadHours: clamped);
+      case ReminderKind.nutrition:
+        await _prefs.setInt(_kNutritionReminderLead, clamped);
+        state = state.copyWith(nutritionReminderLeadHours: clamped);
+    }
   }
 
   Future<void> setMacroTargets(MacroTargets targets) async {

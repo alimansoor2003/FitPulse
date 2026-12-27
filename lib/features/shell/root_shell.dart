@@ -7,6 +7,7 @@ import '../../core/theme/app_typography.dart';
 import '../../core/widgets/aurora_background.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../state/providers.dart';
+import '../../state/reminder_providers.dart';
 import '../history/history_screen.dart';
 import '../home/home_screen.dart';
 import '../settings/settings_screen.dart';
@@ -28,6 +29,9 @@ class RootShell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Keeps the evening reminders in sync for as long as the app is open.
+    // Its state never changes, so this never rebuilds the shell.
+    ref.watch(reminderSchedulerProvider);
     final int index = ref.watch(shellTabProvider);
     return Scaffold(
       extendBody: true,

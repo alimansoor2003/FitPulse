@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:fitpulse/data/services/gemini_food_service.dart';
 import 'package:fitpulse/domain/nutrition.dart';
@@ -191,10 +193,10 @@ void main() {
     });
 
     test('retries the successor once, never in a loop', () async {
-      int calls = 0;
+      final List<String> tried = <String>[];
       final GeminiFoodService service = GeminiFoodService(
         client: MockClient((http.Request request) async {
-          calls++;
+          tried.add(request.url.path);
           return http.Response(
             jsonEncode(<String, Object?>{
               'error': <String, Object?>{
@@ -212,7 +214,9 @@ void main() {
         service.parseMeal('rice', apiKey: key, defaultMeal: MealType.dinner),
         throwsA(isA<FoodParseException>()),
       );
-      expect(calls, 2, reason: 'one attempt, one follow-up, then give up');
+      expect(tried.toSet(), hasLength(tried.length),
+          reason: 'no model is asked twice');
+      expect(tried, hasLength(GeminiFoodService.models.length + 1));
     });
 
     test('a 404 that names no successor is reported as-is', () async {
@@ -234,6 +238,62 @@ void main() {
           ),
         ),
       );
+    });
+  });
+
+  group('backup models', () {
+    final String rice = geminiEnvelope(<Object>[
+      <String, Object?>{'name': 'Rice', 'calories': 200},
+    ]);
+
+    /// Answers with [first] for the preferred model and rice for any other.
+    (GeminiFoodService, List<String>) firstModel(
+      Future<http.Response> Function() first,
+    ) {
+      final List<String> tried = <String>[];
+      final GeminiFoodService service = GeminiFoodService(
+        attemptTimeout: const Duration(milliseconds: 50),
+        client: MockClient((http.Request request) async {
+          tried.add(request.url.path);
+          return tried.length == 1 ? first() : http.Response(rice, 200);
+        }),
+      );
+      addTearDown(service.dispose);
+      return (service, tried);
+    }
+
+    Future<List<ParsedFood>> parse(GeminiFoodService service) => service
+        .parseMeal('rice', apiKey: key, defaultMeal: MealType.dinner);
+
+    for (final int status in <int>[429, 500, 503]) {
+      test('a $status moves on to the next model', () async {
+        final (GeminiFoodService service, List<String> tried) =
+            firstModel(() async => http.Response('{}', status));
+        expect((await parse(service)).single.name, 'Rice');
+        expect(tried, hasLength(2));
+        expect(tried.last, contains(GeminiFoodService.models[1]));
+      });
+    }
+
+    test('a model that hangs is abandoned for the next one', () async {
+      final (GeminiFoodService service, List<String> tried) =
+          firstModel(() => Completer<http.Response>().future);
+      expect((await parse(service)).single.name, 'Rice');
+      expect(tried, hasLength(2));
+    });
+
+    test('a refused key stops at once: no model would accept it', () async {
+      final (GeminiFoodService service, List<String> tried) =
+          firstModel(() async => http.Response('{}', 403));
+      await expectLater(parse(service), throwsA(isA<FoodParseException>()));
+      expect(tried, hasLength(1));
+    });
+
+    test('being offline stops at once', () async {
+      final (GeminiFoodService service, List<String> tried) =
+          firstModel(() async => throw const SocketException('offline'));
+      await expectLater(parse(service), throwsA(isA<FoodParseException>()));
+      expect(tried, hasLength(1));
     });
   });
 

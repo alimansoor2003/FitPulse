@@ -36,29 +36,50 @@ class FoodParseException implements Exception {
 /// package for it is unlisted on pub.dev while its replacement drags in the
 /// whole Firebase stack for what is one HTTP request.
 class GeminiFoodService {
-  GeminiFoodService({http.Client? client, this.timeout = _defaultTimeout})
-      : _client = client ?? http.Client();
-
-  static const Duration _defaultTimeout = Duration(seconds: 30);
+  GeminiFoodService({
+    http.Client? client,
+    this.attemptTimeout = const Duration(seconds: 12),
+    this.lastAttemptTimeout = const Duration(seconds: 30),
+  }) : _client = client ?? http.Client();
 
   /// Overridable so tests can drive the parser without a socket.
   final http.Client _client;
-  final Duration timeout;
 
-  /// The model this ships pointing at.
+  /// How long one model gets while there is still another to fall back on.
+  final Duration attemptTimeout;
+
+  /// The last model in line gets longer: there is nothing left to switch to.
+  final Duration lastAttemptTimeout;
+
+  /// The models to ask, in order of preference.
   ///
-  /// Google retires these faster than the app ships: gemini-1.5-flash was
-  /// gone before the first build, and gemini-2.5-flash started 404ing for new
-  /// keys shortly after. See [_replacementModelFrom] - a 404 that names its
-  /// own successor is followed automatically rather than dead-ending on the
-  /// user.
-  static const String model = 'gemini-3.6-flash';
+  /// One model is not enough on a free key: each is regularly overloaded
+  /// (503), slow, or out of its own daily quota (429), usually while another
+  /// is fine. Flash-Lite leads because it barely "thinks" before answering;
+  /// gemini-3.6-flash took 20-30+ seconds for a five-word meal, which hit the
+  /// timeout more often than not, so it is now the last resort.
+  ///
+  /// Google also retires models faster than the app ships. See
+  /// [_replacementModelFrom] - a 404 that names its own successor is followed
+  /// automatically rather than dead-ending on the user.
+  static const List<String> models = <String>[
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-3.6-flash',
+  ];
+
+  /// The preferred model.
+  static String get model => models.first;
+
   static const String _host = 'generativelanguage.googleapis.com';
 
-  /// The model actually in use. Starts at [model] and moves if Google tells
-  /// us to, for the life of this service instance.
-  String _activeModel = model;
+  /// [models], with any retired entry swapped for the successor Google named,
+  /// for the life of this service instance.
+  final List<String> _lineUp = List<String>.of(models);
 
+  String _activeModel = models.first;
+
+  /// The model asked most recently.
   String get activeModel => _activeModel;
 
   bool _closed = false;
@@ -151,23 +172,43 @@ class GeminiFoodService {
       );
     }
 
-    return _send(
-      text,
-      apiKey: apiKey.trim(),
-      defaultMeal: defaultMeal,
-      followModelChange: true,
-    );
+    final Set<String> tried = <String>{};
+    _ModelUnavailable? failure;
+    for (int i = 0; i < _lineUp.length; i++) {
+      // At most twice per slot: the model itself, then the successor its 404
+      // names. [tried] keeps any model from being asked again.
+      while (tried.add(_lineUp[i])) {
+        _activeModel = _lineUp[i];
+        try {
+          return await _send(
+            text,
+            apiKey: apiKey.trim(),
+            defaultMeal: defaultMeal,
+            timeout:
+                i == _lineUp.length - 1 ? lastAttemptTimeout : attemptTimeout,
+          );
+        } on _ModelUnavailable catch (error) {
+          failure = error;
+          final String? successor = error.successor;
+          if (successor != null && !tried.contains(successor)) {
+            _lineUp[i] = successor;
+          }
+        }
+      }
+    }
+    throw failure?.reason ??
+        const FoodParseException('Could not reach Gemini. Try again shortly.');
   }
 
   /// One request/response cycle against [_activeModel].
   ///
-  /// [followModelChange] is true only for the first attempt, so a deprecation
-  /// 404 costs at most one extra round trip and can never loop.
+  /// Throws [_ModelUnavailable] when another model might still answer, and
+  /// [FoodParseException] when none would (no network, a refused key).
   Future<List<ParsedFood>> _send(
     String text, {
     required String apiKey,
     required MealType defaultMeal,
-    required bool followModelChange,
+    required Duration timeout,
   }) async {
     // The key travels as a header, not a query parameter, so it cannot be
     // captured by anything that logs request URLs.
@@ -210,30 +251,32 @@ class GeminiFoodService {
           )
           .timeout(timeout);
     } on TimeoutException {
-      throw const FoodParseException(
-        'Gemini took too long to answer. Try again, or log it manually.',
+      throw const _ModelUnavailable(
+        FoodParseException(
+          'Gemini took too long to answer. Try again, or log it manually.',
+        ),
       );
     } on SocketException {
       throw const FoodParseException(
         'No internet connection. You can still log this meal manually.',
       );
     } on http.ClientException catch (error) {
-      throw FoodParseException('Could not reach Gemini: ${error.message}');
+      throw _ModelUnavailable(
+        FoodParseException('Could not reach Gemini: ${error.message}'),
+      );
     }
 
     if (response.statusCode != 200) {
-      final String? replacement =
-          followModelChange ? _replacementModelFrom(response) : null;
-      if (replacement != null) {
-        _activeModel = replacement;
-        return _send(
-          text,
-          apiKey: apiKey,
-          defaultMeal: defaultMeal,
-          followModelChange: false,
+      final int code = response.statusCode;
+      final FoodParseException reason = _httpFailure(response);
+      // Overload and quota are per model, and so is retirement.
+      if (code == 404 || code == 429 || code >= 500) {
+        throw _ModelUnavailable(
+          reason,
+          successor: _replacementModelFrom(response),
         );
       }
-      throw _httpFailure(response);
+      throw reason;
     }
 
     return _itemsFrom(response.body, defaultMeal: defaultMeal);
@@ -288,7 +331,8 @@ class GeminiFoodService {
         );
       case 429:
         return const FoodParseException(
-          'Rate limit reached on this key. Wait a moment and try again.',
+          'The free Gemini limit is used up for now. Try again later, or log '
+          'it manually.',
         );
       default:
         if (code >= 500) {
@@ -391,4 +435,15 @@ class GeminiFoodService {
     }
     return parsed;
   }
+}
+
+/// This model could not answer, but another one still might.
+class _ModelUnavailable implements Exception {
+  const _ModelUnavailable(this.reason, {this.successor});
+
+  /// What the user is told if no other model answers either.
+  final FoodParseException reason;
+
+  /// The model Google said to use instead, when a 404 named one.
+  final String? successor;
 }

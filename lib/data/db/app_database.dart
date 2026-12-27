@@ -12,7 +12,14 @@ import 'tables.dart';
 part 'app_database.g.dart';
 
 @DriftDatabase(
-  tables: <Type>[Exercises, WorkoutSessions, SetLogs, FoodLogs, WaterLogs],
+  tables: <Type>[
+    TrainingDays,
+    Exercises,
+    WorkoutSessions,
+    SetLogs,
+    FoodLogs,
+    WaterLogs,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
@@ -22,8 +29,9 @@ class AppDatabase extends _$AppDatabase {
 
   /// v1 -> v2 added [foodLogs] for the nutrition feature.
   /// v2 -> v3 added [waterLogs] for hydration.
+  /// v3 -> v4 added [trainingDays] and the Upper and Arms days.
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -41,6 +49,16 @@ class AppDatabase extends _$AppDatabase {
           if (from < 3) {
             await m.createTable(waterLogs);
           }
+          if (from < 4) {
+            await m.createTable(trainingDays);
+            // Only the days that did not exist before: the exercises already
+            // in the table keep their ids, and with them their history.
+            if (await exerciseCount() > 0) {
+              await _insertSeedExercises(
+                kSeedExercises.where((SeedExercise e) => e.dayIndex > 4),
+              );
+            }
+          }
         },
         beforeOpen: (OpeningDetails details) async {
           await customStatement('PRAGMA foreign_keys = ON');
@@ -51,12 +69,31 @@ class AppDatabase extends _$AppDatabase {
   // ---------------------------------------------------------------- seeding
 
   Future<void> seedIfEmpty() async {
-    final int count = await exerciseCount();
-    if (count > 0) return;
+    if ((await select(trainingDays).get()).isEmpty) {
+      await batch((Batch b) {
+        b.insertAll(
+          trainingDays,
+          kSeedDays
+              .map(
+                (SeedDay d) => TrainingDaysCompanion.insert(
+                  id: Value<int>(d.id),
+                  titleEn: d.titleEn,
+                  titleAr: d.titleAr,
+                  isRest: Value<bool>(d.isRest),
+                ),
+              )
+              .toList(),
+        );
+      });
+    }
+    if (await exerciseCount() == 0) await _insertSeedExercises(kSeedExercises);
+  }
+
+  Future<void> _insertSeedExercises(Iterable<SeedExercise> seeds) async {
     await batch((Batch b) {
       b.insertAll(
         exercises,
-        kSeedExercises
+        seeds
             .map(
               (SeedExercise e) => ExercisesCompanion.insert(
                 dayIndex: e.dayIndex,
@@ -83,25 +120,63 @@ class AppDatabase extends _$AppDatabase {
 
   // -------------------------------------------------------------- exercises
 
-  Stream<List<Exercise>> watchExercises(int dayIndex) {
+  Stream<List<Exercise>> watchExercises(int dayIndex) =>
+      _dayExercises(dayIndex).watch();
+
+  Future<List<Exercise>> exercisesForDay(int dayIndex) =>
+      _dayExercises(dayIndex).get();
+
+  Selectable<Exercise> _dayExercises(int dayIndex) {
+    return select(exercises)
+      ..where((t) => t.dayIndex.equals(dayIndex) & t.archived.equals(false))
+      ..orderBy([(t) => OrderingTerm.asc(t.orderIndex)]);
+  }
+
+  /// Every exercise, removed ones included: past sessions still refer to
+  /// them.
+  Stream<List<Exercise>> watchAllExercises() {
     return (select(exercises)
-          ..where((t) =>
-              t.dayIndex.equals(dayIndex) & t.archived.equals(false))
           ..orderBy([
+            (t) => OrderingTerm.asc(t.dayIndex),
             (t) => OrderingTerm.asc(t.orderIndex),
           ]))
         .watch();
   }
 
-  Future<List<Exercise>> allExercises() {
+  /// Exercises worth charting: the current routine, plus removed ones that
+  /// have completed sets.
+  Stream<List<Exercise>> watchChartExercises() {
+    final trained = selectOnly(setLogs)
+      ..addColumns([setLogs.exerciseId])
+      ..where(setLogs.completed.equals(true));
     return (select(exercises)
-          ..where((t) => t.archived.equals(false))
+          ..where((t) => t.archived.equals(false) | t.id.isInQuery(trained))
           ..orderBy([
+            (t) => OrderingTerm.asc(t.archived),
             (t) => OrderingTerm.asc(t.dayIndex),
             (t) => OrderingTerm.asc(t.orderIndex),
           ]))
-        .get();
+        .watch();
   }
+
+  Future<Exercise> exerciseById(int id) =>
+      (select(exercises)..where((t) => t.id.equals(id))).getSingle();
+
+  Future<int> insertExercise(ExercisesCompanion row) =>
+      into(exercises).insert(row);
+
+  Future<void> writeExercise(int id, ExercisesCompanion row) =>
+      (update(exercises)..where((t) => t.id.equals(id))).write(row);
+
+  // ---------------------------------------------------------- training days
+
+  Stream<List<TrainingDay>> watchTrainingDays() {
+    return (select(trainingDays)..orderBy([(t) => OrderingTerm.asc(t.id)]))
+        .watch();
+  }
+
+  Future<void> writeTrainingDay(int id, TrainingDaysCompanion row) =>
+      (update(trainingDays)..where((t) => t.id.equals(id))).write(row);
 
   // --------------------------------------------------------------- sessions
 
@@ -419,6 +494,7 @@ class AppDatabase extends _$AppDatabase {
   Future<void> resetEverything() async {
     await clearHistory();
     await delete(exercises).go();
+    await delete(trainingDays).go();
     await seedIfEmpty();
   }
 }

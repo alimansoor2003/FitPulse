@@ -140,23 +140,20 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
     return KeyboardInset(
       horizontal: 12,
       bottom: 12,
-      child: SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.88,
-          ),
-          child: GlassCard(
-            radius: 28,
-            opaque: true,
-            highlighted: true,
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-            child: AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: body,
-            ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+        ),
+        child: GlassCard(
+          radius: 28,
+          opaque: true,
+          highlighted: true,
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+          child: AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: body,
           ),
         ),
       ),

@@ -70,7 +70,9 @@ void main() {
               completedSets: 28,
             ),
           ),
-          allExercisesProvider.overrideWith((Ref ref) async => <Exercise>[]),
+          chartExercisesProvider.overrideWith(
+          (Ref ref) => Stream<List<Exercise>>.value(<Exercise>[]),
+        ),
           // The screen also carries the nutrition trend card now; stub it so
           // this stays a layout test and never reaches SQLite.
           sharedPreferencesProvider.overrideWithValue(prefs),

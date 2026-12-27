@@ -12,12 +12,13 @@ import '../../core/widgets/neon_button.dart';
 import '../../core/widgets/progress_ring.dart';
 import '../../core/widgets/section_header.dart';
 import '../../data/db/app_database.dart';
-import '../../data/db/seed_data.dart';
 import '../../domain/models.dart';
+import '../../domain/routine.dart';
 import '../../state/providers.dart';
 import '../../state/settings_controller.dart';
 import '../hydration/widgets/hydration_card.dart';
 import '../nutrition/widgets/macro_summary_card.dart';
+import '../routine/routine_edit_screen.dart';
 import '../workout/workout_screen.dart';
 import 'widgets/day_tracker_strip.dart';
 
@@ -29,22 +30,21 @@ class HomeScreen extends ConsumerWidget {
     WidgetRef ref,
     int dayIndex,
   ) async {
-    final TrainingDay day = trainingDay(dayIndex);
+    final TrainingDay day = ref.read(trainingDayProvider(dayIndex));
     if (day.isRest) {
       await showConfirmSheet(
         context,
         title: 'Rest Day',
         message:
             'No training scheduled. Recovery is where the adaptation happens - '
-            'eat, sleep, and come back stronger tomorrow.',
+            'eat, sleep, and come back stronger tomorrow. Want to train anyway? '
+            'Pick any day under Training Split.',
         confirmLabel: 'Got it',
         cancelLabel: 'Close',
         icon: Icons.bedtime_rounded,
       );
       return;
     }
-
-    ref.read(selectedDayProvider.notifier).state = dayIndex;
 
     final WorkoutSession? active =
         await ref.read(repositoryProvider).activeSession();
@@ -55,7 +55,7 @@ class HomeScreen extends ConsumerWidget {
         context,
         title: 'Finish the open session?',
         message:
-            '${trainingDay(active.dayIndex).titleEn} is still in progress. '
+            '${ref.read(trainingDayProvider(active.dayIndex)).titleEn} is still in progress. '
             'Starting ${day.titleEn} will close it and keep everything you '
             'have already logged.',
         confirmLabel: 'Start new',
@@ -83,7 +83,7 @@ class HomeScreen extends ConsumerWidget {
     final List<SessionSummary> finished = ref.watch(finishedSessionsProvider);
     final AsyncValue<WorkoutSession?> active =
         ref.watch(activeSessionProvider);
-    final int selectedDay = ref.watch(selectedDayProvider);
+    final int selectedDay = ref.watch(focusDayProvider);
 
     return ListView(
       padding: EdgeInsets.fromLTRB(
@@ -153,22 +153,11 @@ class HomeScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 24),
 
-        const SectionHeader(title: 'Training Split'),
-        ...List<Widget>.generate(kTrainingDays.length, (int i) {
-          final TrainingDay day = kTrainingDays[i];
-          return FadeIn(
-            delay: Duration(milliseconds: 180 + i * 45),
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _DayTile(
-                day: day,
-                selected: day.index == selectedDay,
-                showArabic: settings.showArabicNames,
-                onTap: () => _openDay(context, ref, day.index),
-              ),
-            ),
-          );
-        }),
+        _TrainingSplit(
+          selectedDay: selectedDay,
+          showArabic: settings.showArabicNames,
+          onOpen: (int id) => _openDay(context, ref, id),
+        ),
         const SizedBox(height: 14),
 
         SectionHeader(
@@ -185,6 +174,67 @@ class HomeScreen extends ConsumerWidget {
                   child: _SessionRow(summary: s),
                 ),
               ),
+      ],
+    );
+  }
+}
+
+/// The cycle, one tile per day. A tap starts that day's workout; only after
+/// the edit icon is tapped does it open the editor instead.
+class _TrainingSplit extends ConsumerStatefulWidget {
+  const _TrainingSplit({
+    required this.selectedDay,
+    required this.showArabic,
+    required this.onOpen,
+  });
+
+  final int selectedDay;
+  final bool showArabic;
+  final ValueChanged<int> onOpen;
+
+  @override
+  ConsumerState<_TrainingSplit> createState() => _TrainingSplitState();
+}
+
+class _TrainingSplitState extends ConsumerState<_TrainingSplit> {
+  bool _editing = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<TrainingDay> days =
+        ref.watch(trainingDaysProvider).valueOrNull ?? kDefaultDays;
+
+    return Column(
+      children: <Widget>[
+        SectionHeader(
+          title: 'Training Split',
+          actionLabel: _editing ? 'Done' : 'Edit',
+          actionIcon: _editing ? Icons.check_rounded : Icons.edit_rounded,
+          onAction: () {
+            HapticFeedback.selectionClick();
+            setState(() => _editing = !_editing);
+          },
+        ),
+        for (int i = 0; i < days.length; i++)
+          FadeIn(
+            delay: Duration(milliseconds: 180 + i * 45),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _DayTile(
+                day: days[i],
+                subtitle: ref.watch(daySubtitleProvider(days[i].id)),
+                selected: days[i].id == widget.selectedDay,
+                showArabic: widget.showArabic,
+                editing: _editing,
+                onTap: !_editing
+                    ? () => widget.onOpen(days[i].id)
+                    // A rest day has nothing to edit.
+                    : days[i].isRest
+                        ? null
+                        : () => openRoutineEditor(context, days[i].id),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -235,15 +285,15 @@ class _Greeting extends StatelessWidget {
   }
 }
 
-class _ResumeBanner extends StatelessWidget {
+class _ResumeBanner extends ConsumerWidget {
   const _ResumeBanner({required this.session, required this.onResume});
 
   final WorkoutSession session;
   final VoidCallback onResume;
 
   @override
-  Widget build(BuildContext context) {
-    final TrainingDay day = trainingDay(session.dayIndex);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final TrainingDay day = ref.watch(trainingDayProvider(session.dayIndex));
     return GlassCard(
       highlighted: true,
       padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
@@ -377,7 +427,7 @@ class _WeeklyStatsRow extends StatelessWidget {
   }
 }
 
-class _FocusCard extends StatelessWidget {
+class _FocusCard extends ConsumerWidget {
   const _FocusCard({
     required this.dayIndex,
     required this.stats,
@@ -391,8 +441,8 @@ class _FocusCard extends StatelessWidget {
   final VoidCallback onStart;
 
   @override
-  Widget build(BuildContext context) {
-    final TrainingDay day = trainingDay(dayIndex);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final TrainingDay day = ref.watch(trainingDayProvider(dayIndex));
 
     return GlassCard(
       highlighted: true,
@@ -410,7 +460,7 @@ class _FocusCard extends StatelessWidget {
                     Text('Day $dayIndex', style: AppText.caption),
                     const SizedBox(height: 4),
                     Text(day.titleEn, style: AppText.title),
-                    if (showArabic) ...<Widget>[
+                    if (showArabic && day.hasArabicName) ...<Widget>[
                       const SizedBox(height: 4),
                       Text(
                         day.titleAr,
@@ -448,7 +498,7 @@ class _FocusCard extends StatelessWidget {
               const SizedBox(width: 8),
               _Chip(
                 icon: Icons.fitness_center_rounded,
-                label: day.subtitle,
+                label: ref.watch(daySubtitleProvider(dayIndex)),
               ),
             ],
           ),
@@ -504,15 +554,19 @@ class _Chip extends StatelessWidget {
 class _DayTile extends StatelessWidget {
   const _DayTile({
     required this.day,
+    required this.subtitle,
     required this.selected,
     required this.showArabic,
+    required this.editing,
     required this.onTap,
   });
 
   final TrainingDay day;
+  final String subtitle;
   final bool selected;
   final bool showArabic;
-  final VoidCallback onTap;
+  final bool editing;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -537,7 +591,7 @@ class _DayTile extends StatelessWidget {
               child: day.isRest
                   ? const Icon(Icons.bedtime_rounded,
                       size: 19, color: AppColors.textSecondary)
-                  : Text('${day.index}', style: sora(16, 700, color: accent)),
+                  : Text('${day.id}', style: sora(16, 700, color: accent)),
             ),
           ),
           const SizedBox(width: 14),
@@ -547,22 +601,26 @@ class _DayTile extends StatelessWidget {
               children: <Widget>[
                 Text(day.titleEn, style: sora(14, 600)),
                 const SizedBox(height: 3),
-                if (showArabic)
+                if (showArabic && day.hasArabicName)
                   Text(
                     day.titleAr,
                     style: cairo(12, 400, color: AppColors.textTertiary),
                     textDirection: TextDirection.rtl,
                   )
                 else
-                  Text(day.subtitle, style: AppText.caption),
+                  Text(subtitle, style: AppText.caption),
               ],
             ),
           ),
           Icon(
             day.isRest
                 ? Icons.nightlight_round
-                : Icons.play_circle_fill_rounded,
-            color: selected ? AppColors.neonCyan : AppColors.textTertiary,
+                : editing
+                    ? Icons.edit_rounded
+                    : Icons.play_circle_fill_rounded,
+            color: selected || (editing && !day.isRest)
+                ? AppColors.neonCyan
+                : AppColors.textTertiary,
             size: 26,
           ),
         ],
@@ -571,14 +629,14 @@ class _DayTile extends StatelessWidget {
   }
 }
 
-class _SessionRow extends StatelessWidget {
+class _SessionRow extends ConsumerWidget {
   const _SessionRow({required this.summary});
 
   final SessionSummary summary;
 
   @override
-  Widget build(BuildContext context) {
-    final TrainingDay day = trainingDay(summary.dayIndex);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final TrainingDay day = ref.watch(trainingDayProvider(summary.dayIndex));
     return GlassCard(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       child: Row(

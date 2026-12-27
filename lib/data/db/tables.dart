@@ -1,14 +1,28 @@
 import 'package:drift/drift.dart';
 
-/// One exercise slot inside a training day. Seeded on first launch, but the
-/// schema is deliberately editable (order/sets/rest) so a routine editor can
-/// be layered on later without a migration.
+/// One day of the repeating training cycle. The id is the position in the
+/// cycle, and is what [Exercises.dayIndex] and [WorkoutSessions.dayIndex]
+/// point at, so it never changes once a day exists.
+class TrainingDays extends Table {
+  IntColumn get id => integer()();
+  TextColumn get titleEn => text().withLength(min: 1, max: 80)();
+  TextColumn get titleAr => text().withLength(min: 1, max: 80)();
+  BoolColumn get isRest => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{id};
+}
+
+/// One exercise slot inside a training day. Seeded on first launch, then
+/// edited by the user from the routine editor.
 class Exercises extends Table {
   IntColumn get id => integer().autoIncrement()();
 
-  /// 1 = Chest & Triceps, 2 = Back & Biceps, 3 = Legs & Shoulders.
+  /// The [TrainingDays] row this belongs to.
   IntColumn get dayIndex => integer()();
   TextColumn get nameEn => text().withLength(min: 1, max: 80)();
+
+  /// Holds the English name when the user gave no Arabic one.
   TextColumn get nameAr => text().withLength(min: 1, max: 80)();
 
   /// Human label for the prescribed volume, e.g. "2-3 sets".
@@ -16,6 +30,7 @@ class Exercises extends Table {
   IntColumn get defaultSets => integer().withDefault(const Constant(3))();
   IntColumn get restSeconds => integer().withDefault(const Constant(90))();
   IntColumn get orderIndex => integer()();
+  /// Removed from the routine. The row stays because logged sets point at it.
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
 }
 

@@ -1,5 +1,8 @@
+import 'package:drift/drift.dart' show Value;
+
 import '../../core/utils/formatters.dart';
 import '../../domain/models.dart';
+import '../../domain/routine.dart';
 import '../db/app_database.dart';
 
 /// Application-facing API over the Drift database. Screens and providers talk
@@ -14,7 +17,148 @@ class WorkoutRepository {
   Stream<List<Exercise>> watchExercises(int dayIndex) =>
       db.watchExercises(dayIndex);
 
-  Future<List<Exercise>> allExercises() => db.allExercises();
+  Stream<List<Exercise>> watchAllExercises() => db.watchAllExercises();
+
+  Stream<List<Exercise>> watchChartExercises() => db.watchChartExercises();
+
+  Stream<List<TrainingDay>> watchTrainingDays() => db.watchTrainingDays();
+
+  // A blank Arabic name is stored as the English one, which the UI reads as
+  // "none" (see `hasArabicName`).
+  static String _arabicOr(String nameEn, String nameAr) =>
+      nameAr.trim().isEmpty ? nameEn.trim() : nameAr.trim();
+
+  Future<void> renameDay(int id, {required String nameEn, String nameAr = ''}) =>
+      db.writeTrainingDay(
+        id,
+        TrainingDaysCompanion(
+          titleEn: Value<String>(nameEn.trim()),
+          titleAr: Value<String>(_arabicOr(nameEn, nameAr)),
+        ),
+      );
+
+  /// Adds an exercise at the end of [dayIndex], and to that day's workout if
+  /// one is in progress.
+  Future<int> addExercise(int dayIndex, ExerciseDraft draft) =>
+      db.transaction(() async {
+        final int id = await _insertDraft(
+          dayIndex,
+          draft,
+          await _nextOrderIndex(dayIndex),
+        );
+        await _fillOpenSession(dayIndex);
+        return id;
+      });
+
+  /// Edits an exercise in place, so it keeps its history.
+  Future<void> updateExercise(int id, ExerciseDraft draft) =>
+      db.transaction(() async {
+        final Exercise old = await db.exerciseById(id);
+        final bool setsChanged = old.defaultSets != draft.sets;
+        await db.writeExercise(
+          id,
+          ExercisesCompanion(
+            nameEn: Value<String>(draft.nameEn.trim()),
+            nameAr: Value<String>(_arabicOr(draft.nameEn, draft.nameAr)),
+            defaultSets: Value<int>(draft.sets),
+            restSeconds: Value<int>(draft.restSeconds),
+            // Keeps a seeded range such as "2-3 sets" until the count changes.
+            targetLabel: setsChanged
+                ? Value<String>(setsLabel(draft.sets))
+                : const Value<String>.absent(),
+          ),
+        );
+        if (setsChanged) await _resizeInOpenSession(old, draft.sets);
+      });
+
+  /// Puts a new exercise in the place of [id], which is removed. The new one
+  /// starts with no history.
+  Future<int> replaceExercise(int id, ExerciseDraft draft) =>
+      db.transaction(() async {
+        final Exercise old = await db.exerciseById(id);
+        await removeExercise(id);
+        final int newId = await _insertDraft(old.dayIndex, draft, old.orderIndex);
+        await _fillOpenSession(old.dayIndex);
+        return newId;
+      });
+
+  /// Hides an exercise from the routine. Everything logged with it stays.
+  Future<void> removeExercise(int id) => db.transaction(() async {
+        final Exercise old = await db.exerciseById(id);
+        await db.writeExercise(
+          id,
+          const ExercisesCompanion(archived: Value<bool>(true)),
+        );
+        await _resizeInOpenSession(old, 0);
+      });
+
+  /// Brings a removed exercise back, at the end of its day.
+  Future<void> restoreExercise(int id) => db.transaction(() async {
+        final Exercise old = await db.exerciseById(id);
+        await db.writeExercise(
+          id,
+          ExercisesCompanion(
+            archived: const Value<bool>(false),
+            orderIndex: Value<int>(await _nextOrderIndex(old.dayIndex)),
+          ),
+        );
+        await _fillOpenSession(old.dayIndex);
+      });
+
+  /// Saves the order of a day's exercises, given their ids first to last.
+  Future<void> reorderExercises(List<int> ids) => db.transaction(() async {
+        for (int i = 0; i < ids.length; i++) {
+          await db.writeExercise(
+            ids[i],
+            ExercisesCompanion(orderIndex: Value<int>(i + 1)),
+          );
+        }
+      });
+
+  Future<int> _insertDraft(int dayIndex, ExerciseDraft draft, int orderIndex) =>
+      db.insertExercise(
+        ExercisesCompanion.insert(
+          dayIndex: dayIndex,
+          nameEn: draft.nameEn.trim(),
+          nameAr: _arabicOr(draft.nameEn, draft.nameAr),
+          targetLabel: Value<String>(setsLabel(draft.sets)),
+          defaultSets: Value<int>(draft.sets),
+          restSeconds: Value<int>(draft.restSeconds),
+          orderIndex: orderIndex,
+        ),
+      );
+
+  Future<int> _nextOrderIndex(int dayIndex) async {
+    final List<Exercise> current = await db.exercisesForDay(dayIndex);
+    return current.isEmpty ? 1 : current.last.orderIndex + 1;
+  }
+
+  Future<void> _fillOpenSession(int dayIndex) async {
+    final WorkoutSession? open = await db.activeSession();
+    if (open == null || open.dayIndex != dayIndex) return;
+    await ensurePrescribedSets(open.id, dayIndex);
+  }
+
+  /// Brings an exercise to [target] sets in the workout in progress, if it is
+  /// part of it. Only blank sets are ever taken away.
+  Future<void> _resizeInOpenSession(Exercise exercise, int target) async {
+    final WorkoutSession? open = await db.activeSession();
+    if (open == null || open.dayIndex != exercise.dayIndex) return;
+
+    final List<SetLog> rows = (await db.logsForSession(open.id))
+        .where((SetLog l) => l.exerciseId == exercise.id)
+        .toList();
+    int count = rows.length;
+    for (; count < target; count++) {
+      await addSet(open.id, exercise.id);
+    }
+    for (final SetLog row in rows.reversed) {
+      if (count <= target) break;
+      if (row.completed || row.weightKg > 0 || row.reps > 0) continue;
+      await db.deleteSet(row.id);
+      count--;
+    }
+  }
 
   // -------------------------------------------------------------- sessions
 
@@ -47,7 +191,7 @@ class WorkoutRepository {
 
   /// Creates the default set rows for any exercise in the day that has none.
   Future<void> ensurePrescribedSets(int sessionId, int dayIndex) async {
-    final List<Exercise> exercises = await db.watchExercises(dayIndex).first;
+    final List<Exercise> exercises = await db.exercisesForDay(dayIndex);
     final List<SetLog> existing = await db.logsForSession(sessionId);
 
     for (final Exercise exercise in exercises) {

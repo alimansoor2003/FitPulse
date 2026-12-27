@@ -7,8 +7,8 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/confirm_sheet.dart';
 import '../../../core/widgets/glass_card.dart';
 import '../../../data/db/app_database.dart';
-import '../../../data/db/seed_data.dart';
 import '../../../domain/models.dart';
+import '../../../domain/routine.dart';
 import '../../../state/providers.dart';
 
 /// Full breakdown of one finished session: every exercise and every set.
@@ -32,7 +32,7 @@ class _SessionDetailSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final TrainingDay day = trainingDay(summary.dayIndex);
+    final TrainingDay day = ref.watch(trainingDayProvider(summary.dayIndex));
     final List<SetLog> logs = ref.watch(sessionLogsProvider(summary.id)).maybeWhen(
           data: (List<SetLog> l) => l,
           orElse: () => const <SetLog>[],
@@ -63,7 +63,12 @@ class _SessionDetailSheet extends ConsumerWidget {
           ),
           child: ListView(
             controller: controller,
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              12,
+              20,
+              28 + MediaQuery.viewPaddingOf(context).bottom,
+            ),
             children: <Widget>[
               Center(
                 child: Container(
@@ -160,12 +165,15 @@ class _SessionDetailSheet extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(exercise.nameEn, style: sora(14, 600)),
-                        const SizedBox(height: 2),
-                        Text(
-                          exercise.nameAr,
-                          style: cairo(12, 400, color: AppColors.textTertiary),
-                          textDirection: TextDirection.rtl,
-                        ),
+                        if (exercise.hasArabicName) ...<Widget>[
+                          const SizedBox(height: 2),
+                          Text(
+                            exercise.nameAr,
+                            style:
+                                cairo(12, 400, color: AppColors.textTertiary),
+                            textDirection: TextDirection.rtl,
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         Wrap(
                           spacing: 8,

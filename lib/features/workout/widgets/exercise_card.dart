@@ -9,6 +9,7 @@ import '../../../core/widgets/glass_card.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/workout_repository.dart';
 import '../../../domain/models.dart';
+import '../../../domain/routine.dart';
 import '../../../state/providers.dart';
 import '../../../state/rest_timer.dart';
 import '../../../state/settings_controller.dart';
@@ -106,7 +107,7 @@ class ExerciseCard extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(exercise.nameEn, style: sora(15, 600, height: 1.25)),
-                    if (showArabic) ...<Widget>[
+                    if (showArabic && exercise.hasArabicName) ...<Widget>[
                       const SizedBox(height: 3),
                       Text(
                         exercise.nameAr,

@@ -11,7 +11,6 @@ import '../../core/widgets/glass_card.dart';
 import '../../core/widgets/neon_button.dart';
 import '../../core/widgets/section_header.dart';
 import '../../data/db/app_database.dart';
-import '../../data/db/seed_data.dart';
 import '../../domain/models.dart';
 import '../../domain/progress_layout.dart';
 import '../../state/progress_layout.dart';
@@ -57,14 +56,17 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     final List<WeeklyLoad> weeks = ref.watch(weeklyLoadProvider);
     final List<ProgressSection> order = ref.watch(progressLayoutProvider);
     final AsyncValue<List<Exercise>> exercisesAsync =
-        ref.watch(allExercisesProvider);
+        ref.watch(chartExercisesProvider);
     final List<Exercise> exercises = exercisesAsync.maybeWhen(
       data: (List<Exercise> e) => e,
       orElse: () => const <Exercise>[],
     );
 
-    final int? exerciseId = _selectedExerciseId ??
-        (exercises.isEmpty ? null : exercises.first.id);
+    // The chosen exercise can leave the list when the routine is edited.
+    final int? exerciseId =
+        exercises.any((Exercise e) => e.id == _selectedExerciseId)
+            ? _selectedExerciseId
+            : (exercises.isEmpty ? null : exercises.first.id);
 
     Widget bodyFor(ProgressSection section) {
       switch (section) {
@@ -616,6 +618,13 @@ class _ProgressionCard extends ConsumerWidget {
               itemBuilder: (BuildContext context, int i) {
                 final Exercise e = exercises[i];
                 final bool selected = e.id == selectedId;
+                // The same exercise on two days has two histories.
+                final bool repeated = exercises.any(
+                  (Exercise o) => o.id != e.id && o.nameEn == e.nameEn,
+                );
+                final String label = repeated
+                    ? '${e.nameEn} (${ref.watch(trainingDayProvider(e.dayIndex)).titleEn})'
+                    : e.nameEn;
                 return GestureDetector(
                   onTap: () => onSelect(e.id),
                   child: AnimatedContainer(
@@ -633,7 +642,7 @@ class _ProgressionCard extends ConsumerWidget {
                       ),
                     ),
                     child: Text(
-                      e.nameEn,
+                      label,
                       style: sora(
                         11,
                         600,
@@ -802,15 +811,15 @@ class _ProgressionCard extends ConsumerWidget {
   }
 }
 
-class _HistoryRow extends StatelessWidget {
+class _HistoryRow extends ConsumerWidget {
   const _HistoryRow({required this.summary, required this.onTap});
 
   final SessionSummary summary;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    final TrainingDay day = trainingDay(summary.dayIndex);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final TrainingDay day = ref.watch(trainingDayProvider(summary.dayIndex));
     return GlassCard(
       onTap: onTap,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

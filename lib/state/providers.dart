@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/db/app_database.dart';
 import '../data/repositories/workout_repository.dart';
 import '../domain/models.dart';
+import '../domain/routine.dart';
+import 'current_day.dart';
 import 'settings_controller.dart';
 
 /// Single database instance for the app lifetime.
@@ -17,7 +19,44 @@ final Provider<WorkoutRepository> repositoryProvider =
   (ref) => WorkoutRepository(ref.watch(databaseProvider)),
 );
 
-/// Exercises for one training day (1-3).
+/// The training cycle, in order.
+final StreamProvider<List<TrainingDay>> trainingDaysProvider =
+    StreamProvider<List<TrainingDay>>(
+  (ref) => ref.watch(repositoryProvider).watchTrainingDays(),
+);
+
+/// One day of the cycle. Falls back to the built-in names for the moment
+/// before the database answers, so titles never flash empty.
+final trainingDayProvider = Provider.family<TrainingDay, int>((ref, int id) {
+  final List<TrainingDay> days =
+      ref.watch(trainingDaysProvider).valueOrNull ?? kDefaultDays;
+  return days.firstWhere(
+    (TrainingDay d) => d.id == id,
+    orElse: () => kDefaultDays.last,
+  );
+});
+
+/// The day Today puts forward: the workout in progress, otherwise the next
+/// one in the cycle.
+final Provider<int> focusDayProvider = Provider<int>((ref) {
+  final WorkoutSession? open = ref.watch(activeSessionProvider).valueOrNull;
+  if (open != null) return open.dayIndex;
+  return suggestedDayIndex(
+    today: ref.watch(currentDayProvider),
+    finished: ref.watch(finishedSessionsProvider),
+    days: ref.watch(trainingDaysProvider).valueOrNull ?? kDefaultDays,
+  );
+});
+
+/// "5 exercises" for a training day, "Recover - no training" for a rest day.
+final daySubtitleProvider = Provider.family<String, int>((ref, int id) {
+  if (ref.watch(trainingDayProvider(id)).isRest) return 'Recover - no training';
+  final List<Exercise>? list = ref.watch(exercisesProvider(id)).valueOrNull;
+  if (list == null) return '';
+  return '${list.length} ${list.length == 1 ? 'exercise' : 'exercises'}';
+});
+
+/// Exercises for one training day.
 final exercisesProvider = StreamProvider.family<List<Exercise>, int>(
   (ref, int dayIndex) => ref.watch(repositoryProvider).watchExercises(dayIndex),
 );
@@ -83,9 +122,16 @@ final progressSeriesProvider = FutureProvider.family<List<ProgressPoint>, int>(
       ref.watch(repositoryProvider).progressSeries(exerciseId),
 );
 
-final FutureProvider<List<Exercise>> allExercisesProvider =
-    FutureProvider<List<Exercise>>(
-  (ref) => ref.watch(repositoryProvider).allExercises(),
+/// Every exercise, including removed ones, for showing logged sets.
+final StreamProvider<List<Exercise>> allExercisesProvider =
+    StreamProvider<List<Exercise>>(
+  (ref) => ref.watch(repositoryProvider).watchAllExercises(),
+);
+
+/// Exercises offered on the progress chart.
+final StreamProvider<List<Exercise>> chartExercisesProvider =
+    StreamProvider<List<Exercise>>(
+  (ref) => ref.watch(repositoryProvider).watchChartExercises(),
 );
 
 /// One-second ticker driving the live session duration readout.
@@ -95,9 +141,6 @@ final StreamProvider<DateTime> clockProvider = StreamProvider<DateTime>(
     (_) => DateTime.now(),
   ),
 );
-
-/// Which training day the user last opened (pure UI state, manual selection).
-final StateProvider<int> selectedDayProvider = StateProvider<int>((ref) => 1);
 
 /// Selected bottom-navigation tab, so any screen can jump to another one.
 final StateProvider<int> shellTabProvider = StateProvider<int>((ref) => 0);

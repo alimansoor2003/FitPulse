@@ -44,7 +44,9 @@ void main() {
         finishedSessionsProvider.overrideWithValue(const <SessionSummary>[]),
         weeklyLoadProvider.overrideWithValue(const <WeeklyLoad>[]),
         dashboardStatsProvider.overrideWithValue(DashboardStats.empty),
-        allExercisesProvider.overrideWith((Ref ref) async => <Exercise>[]),
+        chartExercisesProvider.overrideWith(
+          (Ref ref) => Stream<List<Exercise>>.value(<Exercise>[]),
+        ),
         nutritionTrendProvider.overrideWith(
           (Ref ref) => Stream<NutritionTrend>.value(NutritionTrend.empty),
         ),

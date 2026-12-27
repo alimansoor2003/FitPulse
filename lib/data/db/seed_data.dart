@@ -1,56 +1,30 @@
-/// The training split, seeded into SQLite on first launch.
-///
-/// Day 4 is a rest day and therefore has no exercises.
-class TrainingDay {
-  const TrainingDay({
-    required this.index,
+/// The starting routine, written to SQLite on first launch. After that the
+/// database is the source of truth, because the user can edit it.
+class SeedDay {
+  const SeedDay({
+    required this.id,
     required this.titleEn,
     required this.titleAr,
-    required this.subtitle,
-    required this.isRest,
+    this.isRest = false,
   });
 
-  final int index;
+  final int id;
   final String titleEn;
   final String titleAr;
-  final String subtitle;
   final bool isRest;
 }
 
-const List<TrainingDay> kTrainingDays = <TrainingDay>[
-  TrainingDay(
-    index: 1,
-    titleEn: 'Chest & Triceps',
-    titleAr: 'الصدر والترايسبس',
-    subtitle: 'Push - 5 exercises',
-    isRest: false,
-  ),
-  TrainingDay(
-    index: 2,
-    titleEn: 'Back & Biceps',
-    titleAr: 'الظهر والبايسبس',
-    subtitle: 'Pull - 5 exercises',
-    isRest: false,
-  ),
-  TrainingDay(
-    index: 3,
-    titleEn: 'Legs & Shoulders',
-    titleAr: 'الأرجل والأكتاف',
-    subtitle: 'Lower + delts - 6 exercises',
-    isRest: false,
-  ),
-  TrainingDay(
-    index: 4,
-    titleEn: 'Rest Day',
-    titleAr: 'يوم راحة',
-    subtitle: 'Recover - no training',
-    isRest: true,
-  ),
+/// The repeating cycle, in order. Ids 1-4 predate the 7-day cycle and are
+/// referenced by logged sessions, so they must keep their meaning.
+const List<SeedDay> kSeedDays = <SeedDay>[
+  SeedDay(id: 1, titleEn: 'Chest & Triceps', titleAr: 'الصدر والترايسبس'),
+  SeedDay(id: 2, titleEn: 'Back & Biceps', titleAr: 'الظهر والبايسبس'),
+  SeedDay(id: 3, titleEn: 'Shoulders & Legs', titleAr: 'الأكتاف والأرجل'),
+  SeedDay(id: 4, titleEn: 'Rest Day', titleAr: 'يوم راحة', isRest: true),
+  SeedDay(id: 5, titleEn: 'Upper', titleAr: 'الجزء العلوي'),
+  SeedDay(id: 6, titleEn: 'Arms', titleAr: 'الذراعين'),
+  SeedDay(id: 7, titleEn: 'Rest Day', titleAr: 'يوم راحة', isRest: true),
 ];
-
-TrainingDay trainingDay(int index) =>
-    kTrainingDays.firstWhere((TrainingDay d) => d.index == index,
-        orElse: () => kTrainingDays.last);
 
 class SeedExercise {
   const SeedExercise({
@@ -167,7 +141,7 @@ const List<SeedExercise> kSeedExercises = <SeedExercise>[
     orderIndex: 5,
   ),
 
-  // ---- Day 3: Legs & Shoulders ----
+  // ---- Day 3: Shoulders & Legs ----
   SeedExercise(
     dayIndex: 3,
     nameEn: 'Leg Extension',
@@ -221,5 +195,90 @@ const List<SeedExercise> kSeedExercises = <SeedExercise>[
     defaultSets: 3,
     restSeconds: 60,
     orderIndex: 6,
+  ),
+
+  // ---- Day 5: Upper ----
+  SeedExercise(
+    dayIndex: 5,
+    nameEn: 'Incline Chest Press',
+    nameAr: 'جهاز صدر علوي',
+    targetLabel: '3 sets',
+    defaultSets: 3,
+    restSeconds: 120,
+    orderIndex: 1,
+  ),
+  SeedExercise(
+    dayIndex: 5,
+    nameEn: 'Lat Pulldown',
+    nameAr: 'سحب عالي',
+    targetLabel: '3 sets',
+    defaultSets: 3,
+    restSeconds: 120,
+    orderIndex: 2,
+  ),
+  SeedExercise(
+    dayIndex: 5,
+    nameEn: 'Dumbbell Shoulder Press',
+    nameAr: 'ضغط أكتاف',
+    targetLabel: '3 sets',
+    defaultSets: 3,
+    restSeconds: 120,
+    orderIndex: 3,
+  ),
+  SeedExercise(
+    dayIndex: 5,
+    nameEn: 'Seated Cable Row',
+    nameAr: 'سحب أرضي أفقي',
+    targetLabel: '3 sets',
+    defaultSets: 3,
+    restSeconds: 120,
+    orderIndex: 4,
+  ),
+  SeedExercise(
+    dayIndex: 5,
+    nameEn: 'Lateral Raise',
+    nameAr: 'رفرفة جانبي',
+    targetLabel: '4 sets',
+    defaultSets: 4,
+    restSeconds: 60,
+    orderIndex: 5,
+  ),
+
+  // ---- Day 6: Arms ----
+  SeedExercise(
+    dayIndex: 6,
+    nameEn: 'Biceps Barbell / Cable Curl',
+    nameAr: 'بايسبس بالبار أو الكيبل',
+    targetLabel: '3 sets',
+    defaultSets: 3,
+    restSeconds: 75,
+    orderIndex: 1,
+  ),
+  SeedExercise(
+    dayIndex: 6,
+    nameEn: 'Triceps Cable Pushdown',
+    nameAr: 'تراي كيبل',
+    targetLabel: '3 sets',
+    defaultSets: 3,
+    restSeconds: 75,
+    orderIndex: 2,
+  ),
+  SeedExercise(
+    dayIndex: 6,
+    nameEn: 'Hammer Curls',
+    nameAr: 'بايسبس هامر',
+    targetLabel: '2-3 sets',
+    defaultSets: 3,
+    restSeconds: 75,
+    orderIndex: 3,
+  ),
+  SeedExercise(
+    dayIndex: 6,
+    nameEn: 'Overhead Triceps Extension',
+    nameAr: 'تراي خلفي',
+    targetLabel: '2-3 sets',
+    defaultSets: 3,
+    restSeconds: 75,
+    orderIndex: 4,
   ),
 ];

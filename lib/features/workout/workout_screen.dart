@@ -12,10 +12,11 @@ import '../../core/widgets/glass_card.dart';
 import '../../core/widgets/neon_button.dart';
 import '../../core/widgets/tick_gauge.dart';
 import '../../data/db/app_database.dart';
-import '../../data/db/seed_data.dart';
+import '../../domain/routine.dart';
 import '../../state/providers.dart';
 import '../../state/rest_timer.dart';
 import '../../state/settings_controller.dart';
+import '../routine/routine_edit_screen.dart';
 import 'widgets/exercise_card.dart';
 import 'widgets/rest_timer_bar.dart';
 
@@ -73,9 +74,9 @@ class WorkoutScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final TrainingDay day = trainingDay(dayIndex);
+    final TrainingDay day = ref.watch(trainingDayProvider(dayIndex));
     final AsyncValue<List<Exercise>> exercisesAsync =
-        ref.watch(exercisesProvider(dayIndex));
+        ref.watch(allExercisesProvider);
     final AsyncValue<List<SetLog>> logsAsync =
         ref.watch(sessionLogsProvider(sessionId));
     final AsyncValue<WorkoutSession?> sessionAsync =
@@ -84,10 +85,6 @@ class WorkoutScreen extends ConsumerWidget {
       settingsProvider.select((AppSettings s) => s.showArabicNames),
     );
 
-    final List<Exercise> exercises = exercisesAsync.maybeWhen(
-      data: (List<Exercise> e) => e,
-      orElse: () => const <Exercise>[],
-    );
     final List<SetLog> logs = logsAsync.maybeWhen(
       data: (List<SetLog> l) => l,
       orElse: () => const <SetLog>[],
@@ -104,6 +101,14 @@ class WorkoutScreen extends ConsumerWidget {
     for (final List<SetLog> rows in logsByExercise.values) {
       rows.sort((SetLog a, SetLog b) => a.setIndex.compareTo(b.setIndex));
     }
+
+    // An exercise removed part-way through stays on screen while it still has
+    // sets logged in this session.
+    final List<Exercise>? exercises = exercisesAsync.valueOrNull
+        ?.where((Exercise e) =>
+            (e.dayIndex == dayIndex && !e.archived) ||
+            logsByExercise.containsKey(e.id))
+        .toList();
 
     final int doneSets = logs.where((SetLog l) => l.completed).length;
     final bool hasLoggedData = logs.any(
@@ -140,12 +145,17 @@ class WorkoutScreen extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 22),
-                    if (exercises.isEmpty)
+                    if (exercises == null)
                       const _LoadingHint()
+                    else if (exercises.isEmpty)
+                      _NoExercises(
+                        onAdd: () => openRoutineEditor(context, dayIndex),
+                      )
                     else
                       ...List<Widget>.generate(exercises.length, (int i) {
                         final Exercise exercise = exercises[i];
                         return FadeIn(
+                          key: ValueKey<int>(exercise.id),
                           delay: Duration(milliseconds: 60 + i * 40),
                           child: ExerciseCard(
                             exercise: exercise,
@@ -207,10 +217,10 @@ class _Header extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text('Today - Day ${day.index}', style: AppText.caption),
+                Text('Today - Day ${day.id}', style: AppText.caption),
                 const SizedBox(height: 2),
                 Text(day.titleEn, style: sora(19, 700, letterSpacing: -0.3)),
-                if (showArabic)
+                if (showArabic && day.hasArabicName)
                   Text(
                     day.titleAr,
                     style: cairo(12, 400, color: AppColors.textTertiary),
@@ -219,6 +229,13 @@ class _Header extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(width: 10),
+          GlassIconButton(
+            icon: Icons.edit_rounded,
+            tooltip: 'Edit exercises',
+            onTap: () => openRoutineEditor(context, day.id),
+          ),
+          const SizedBox(width: 8),
           GlassIconButton(
             icon: Icons.home_rounded,
             tooltip: 'Home',
@@ -388,6 +405,30 @@ class _Metric extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoExercises extends StatelessWidget {
+  const _NoExercises({required this.onAdd});
+
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 40),
+      child: Column(
+        children: <Widget>[
+          Text('No exercises on this day yet.', style: AppText.body),
+          const SizedBox(height: 14),
+          GhostButton(
+            label: 'Add exercises',
+            icon: Icons.add_rounded,
+            onPressed: onAdd,
           ),
         ],
       ),

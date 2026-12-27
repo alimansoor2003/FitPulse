@@ -374,21 +374,21 @@ class SettingsScreen extends ConsumerWidget {
                 _ActionRow(
                   icon: Icons.restart_alt_rounded,
                   title: 'Reset routine to default',
-                  subtitle: 'Restores the original 3-day split and clears logs',
+                  subtitle: 'Restores the original 7-day cycle and clears logs',
                   onTap: () async {
                     final bool ok = await showConfirmSheet(
                       context,
                       title: 'Reset everything?',
                       message:
-                          'The seeded 3-day split will be restored and all '
-                          'logged sessions removed.',
+                          'The original days and exercises will be restored, your '
+                          'own changes to them lost, and all logged sessions '
+                          'removed.',
                       confirmLabel: 'Reset',
                       icon: Icons.restart_alt_rounded,
                       destructive: true,
                     );
                     if (!ok) return;
                     await ref.read(repositoryProvider).resetEverything();
-                    ref.invalidate(allExercisesProvider);
                     HapticFeedback.mediumImpact();
                   },
                 ),

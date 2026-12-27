@@ -9,11 +9,13 @@ class SectionHeader extends StatelessWidget {
     required this.title,
     this.actionLabel,
     this.onAction,
+    this.actionIcon = Icons.chevron_right_rounded,
   });
 
   final String title;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final IconData actionIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -34,8 +36,8 @@ class SectionHeader extends StatelessWidget {
                     style: sora(12, 500, color: AppColors.neonCyan),
                   ),
                   const SizedBox(width: 3),
-                  const Icon(
-                    Icons.chevron_right_rounded,
+                  Icon(
+                    actionIcon,
                     size: 16,
                     color: AppColors.neonCyan,
                   ),

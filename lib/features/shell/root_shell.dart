@@ -35,6 +35,10 @@ class RootShell extends ConsumerWidget {
     final int index = ref.watch(shellTabProvider);
     return Scaffold(
       extendBody: true,
+      // No tab has a text field of its own; every one lives in a sheet that
+      // follows the keyboard itself. Resizing here only laid out all three
+      // tabs again, unseen behind the sheet, on each keyboard frame.
+      resizeToAvoidBottomInset: false,
       body: AuroraBackground(
         child: IndexedStack(
           index: index,

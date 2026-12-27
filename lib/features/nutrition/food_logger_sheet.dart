@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/glass_card.dart';
+import '../../core/widgets/keyboard_inset.dart';
 import '../../core/widgets/neon_button.dart';
 import '../../data/services/gemini_food_service.dart';
 import '../../domain/nutrition.dart';
@@ -136,12 +137,9 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
         ),
     };
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 12,
-        right: 12,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 12,
-      ),
+    return KeyboardInset(
+      horizontal: 12,
+      bottom: 12,
       child: SafeArea(
         top: false,
         child: ConstrainedBox(

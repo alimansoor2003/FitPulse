@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/glass_card.dart';
+import '../../core/widgets/keyboard_inset.dart';
 import '../../core/widgets/neon_button.dart';
 import '../../domain/hydration.dart';
 
@@ -20,17 +21,20 @@ Future<int?> showCustomWaterSheet(
   String confirmVerb = 'ADD',
   int? initialMl,
 }) {
+  // Built once, outside the builder: the route re-runs its builder on every
+  // keyboard frame, and a new instance each time would rebuild the sheet.
+  final Widget sheet = CustomWaterSheet(
+    title: title,
+    subtitle: subtitle,
+    confirmVerb: confirmVerb,
+    initialMl: initialMl,
+  );
   return showModalBottomSheet<int>(
     context: context,
     backgroundColor: Colors.transparent,
     barrierColor: const Color(0xCC050A14),
     isScrollControlled: true,
-    builder: (BuildContext context) => CustomWaterSheet(
-      title: title,
-      subtitle: subtitle,
-      confirmVerb: confirmVerb,
-      initialMl: initialMl,
-    ),
+    builder: (BuildContext context) => sheet,
   );
 }
 
@@ -108,12 +112,7 @@ class _CustomWaterSheetState extends State<CustomWaterSheet> {
     final int? ml = _amount;
     final bool showRangeHint = _controller.text.isNotEmpty && !_valid;
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
-      ),
+    return KeyboardInset(
       child: GlassCard(
         radius: 28,
         opaque: true,

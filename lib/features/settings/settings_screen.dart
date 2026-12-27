@@ -9,6 +9,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/confirm_sheet.dart';
 import '../../core/widgets/fade_in.dart';
 import '../../core/widgets/glass_card.dart';
+import '../../core/widgets/keyboard_inset.dart';
 import '../../core/widgets/neon_button.dart';
 import '../../core/widgets/section_header.dart';
 import '../../data/services/gemini_food_service.dart' show kGeminiKeyUrl;
@@ -29,12 +30,15 @@ class SettingsScreen extends ConsumerWidget {
     WidgetRef ref,
     String current,
   ) async {
+    // Built once, outside the builder: the route re-runs its builder on every
+    // keyboard frame, and a new instance each time would rebuild the sheet.
+    final Widget sheet = _NameSheet(initialName: current);
     final String? name = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       barrierColor: const Color(0xCC050A14),
       isScrollControlled: true,
-      builder: (BuildContext context) => _NameSheet(initialName: current),
+      builder: (BuildContext context) => sheet,
     );
 
     if (name != null) {
@@ -47,12 +51,13 @@ class SettingsScreen extends ConsumerWidget {
     WidgetRef ref,
     MacroTargets current,
   ) async {
+    final Widget sheet = _TargetsSheet(initial: current);
     final MacroTargets? targets = await showModalBottomSheet<MacroTargets>(
       context: context,
       backgroundColor: Colors.transparent,
       barrierColor: const Color(0xCC050A14),
       isScrollControlled: true,
-      builder: (BuildContext context) => _TargetsSheet(initial: current),
+      builder: (BuildContext context) => sheet,
     );
 
     if (targets != null) {
@@ -65,12 +70,13 @@ class SettingsScreen extends ConsumerWidget {
     WidgetRef ref,
     String current,
   ) async {
+    final Widget sheet = _ApiKeySheet(initialKey: current);
     final String? key = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       barrierColor: const Color(0xCC050A14),
       isScrollControlled: true,
-      builder: (BuildContext context) => _ApiKeySheet(initialKey: current),
+      builder: (BuildContext context) => sheet,
     );
 
     if (key != null) {
@@ -838,12 +844,7 @@ class _NameSheetState extends State<_NameSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
-      ),
+    return KeyboardInset(
       child: GlassCard(
         radius: 28,
         opaque: true,
@@ -938,12 +939,7 @@ class _TargetsSheetState extends State<_TargetsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
-      ),
+    return KeyboardInset(
       child: GlassCard(
         radius: 28,
         opaque: true,
@@ -1109,12 +1105,7 @@ class _ApiKeySheetState extends State<_ApiKeySheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
-      ),
+    return KeyboardInset(
       child: GlassCard(
         radius: 28,
         opaque: true,

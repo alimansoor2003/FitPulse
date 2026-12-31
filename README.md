@@ -18,6 +18,15 @@ Paying a recurring fee just to store my own workout history felt unnecessary. I 
 As an AI Engineer, I realized the solution was simple: Stop paying for what I can build.
 So, I built my own personal workout tracker.
 
+# 📱 Screenshots
+**Today, a live workout, and progress over time**
+
+<img src="docs/screenshots/today-workout-progress.webp" width="800" alt="Three FitPulse screens: the Today page with weekly stats and nutrition, a Back and Biceps workout in progress, and the Progress page with nutrition trends" />
+
+**Food logging, hydration with the training split, and settings**
+
+<img src="docs/screenshots/food-hydration-settings.webp" width="800" alt="Three FitPulse screens: logging a meal with AI, the hydration tracker above the training split, and the Settings page" />
+
 # 🍽️ AI Food & Macro Logging (optional)
 Type what you ate in plain English - *"3 eggs, 2 slices of sourdough toast, black coffee"* - and it comes back split into items with calories and macros. You review and edit every row before anything is saved.
 

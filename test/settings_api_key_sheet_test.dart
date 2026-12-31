@@ -89,7 +89,7 @@ void main() {
     );
     await settle(tester);
     expect(
-      find.text('Connected - meal text is sent to Google Gemini'),
+      find.text('Connected - meals you type or say go to Google Gemini'),
       findsOneWidget,
     );
   });

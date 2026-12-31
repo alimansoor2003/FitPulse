@@ -260,7 +260,7 @@ class SettingsScreen extends ConsumerWidget {
                       : AppColors.textTertiary,
                   title: 'AI food parsing',
                   subtitle: settings.aiFoodEnabled
-                      ? 'Connected - meal text is sent to Google Gemini'
+                      ? 'Connected - meals you type or say go to Google Gemini'
                       : 'Off - add a Gemini API key to turn it on',
                   onTap: () =>
                       _editApiKey(context, ref, settings.geminiApiKey),
@@ -411,8 +411,8 @@ class SettingsScreen extends ConsumerWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'FitPulse 1.0 - workout logs remain 100% local on your '
-                    'phone. AI food parsing sends meal text directly to the '
+                    'FitPulse 2.0 - workout logs remain 100% local on your '
+                    'phone. AI food parsing sends meals you type or say to the '
                     'Google Gemini API using your personal key, and only '
                     'while a key is set.',
                     style: AppText.caption,
@@ -1120,9 +1120,11 @@ class _ApiKeySheetState extends State<_ApiKeySheet> {
               const SizedBox(height: 6),
               Text(
                 'The key is stored on this device only. With one set, the '
-                'meal text you type in the food logger is sent to Google to '
-                'be broken down into items and macros - nothing else is '
-                'uploaded.',
+                'meals you type or record in the food logger are sent to '
+                'Google to be broken down into items and macros - nothing '
+                'else is uploaded. On a free key, Google may use them to '
+                'improve its products. Recordings are never saved on this '
+                'phone.',
                 style: AppText.body,
               ),
               const SizedBox(height: 16),

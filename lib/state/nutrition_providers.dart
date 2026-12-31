@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/db/app_database.dart';
 import '../data/repositories/nutrition_repository.dart';
 import '../data/services/gemini_food_service.dart';
+import '../data/services/voice_recorder.dart';
 import '../domain/nutrition.dart';
+import '../domain/voice_clip.dart';
 import 'current_day.dart';
 import 'providers.dart';
 import 'settings_controller.dart';
@@ -27,6 +29,10 @@ final Provider<GeminiFoodService> geminiFoodServiceProvider =
   ref.onDispose(service.dispose);
   return service;
 });
+
+/// Makes a recorder per recording; the recording view disposes it.
+final Provider<VoiceRecorder Function()> voiceRecorderFactoryProvider =
+    Provider<VoiceRecorder Function()>((ref) => MicVoiceRecorder.new);
 
 /// Everything logged today, newest write last.
 ///
@@ -90,9 +96,12 @@ class FoodLogIdle extends FoodLogState {
 /// Parsed items awaiting the user's review. The sheet takes a working copy of
 /// [items]; this list is the un-edited result the parser returned.
 class FoodLogReview extends FoodLogState {
-  const FoodLogReview(this.items);
+  const FoodLogReview(this.items, {this.heard});
 
   final List<ParsedFood> items;
+
+  /// What the parser made out of a spoken meal; null for a typed one.
+  final String? heard;
 }
 
 class FoodLogSubmitted extends FoodLogState {
@@ -124,19 +133,42 @@ class FoodLogController extends AutoDisposeAsyncNotifier<FoodLogState> {
   ///
   /// Failures land in [AsyncError] carrying a [FoodParseException], which is
   /// the only error type the sheet has to know how to render.
-  Future<void> parse(String description, {required MealType defaultMeal}) async {
-    final AppSettings settings = ref.read(settingsProvider);
+  Future<void> parse(String description, {required MealType defaultMeal}) {
+    return _toReview((GeminiFoodService gemini, String apiKey) async {
+      return FoodLogReview(
+        await gemini.parseMeal(
+          description,
+          apiKey: apiKey,
+          defaultMeal: defaultMeal,
+        ),
+      );
+    });
+  }
+
+  /// The same for a recording.
+  Future<void> parseSpoken(VoiceClip clip, {required MealType defaultMeal}) {
+    return _toReview((GeminiFoodService gemini, String apiKey) async {
+      final SpokenMeal meal = await gemini.parseSpokenMeal(
+        clip,
+        apiKey: apiKey,
+        defaultMeal: defaultMeal,
+      );
+      return FoodLogReview(meal.items, heard: meal.heard);
+    });
+  }
+
+  Future<void> _toReview(
+    Future<FoodLogReview> Function(GeminiFoodService, String apiKey) ask,
+  ) async {
     state = const AsyncValue<FoodLogState>.loading();
 
     try {
-      final List<ParsedFood> items =
-          await ref.read(geminiFoodServiceProvider).parseMeal(
-                description,
-                apiKey: settings.effectiveGeminiKey,
-                defaultMeal: defaultMeal,
-              );
+      final FoodLogReview review = await ask(
+        ref.read(geminiFoodServiceProvider),
+        ref.read(settingsProvider).effectiveGeminiKey,
+      );
       if (_disposed) return;
-      state = AsyncValue<FoodLogState>.data(FoodLogReview(items));
+      state = AsyncValue<FoodLogState>.data(review);
     } on FoodParseException catch (error, stack) {
       if (_disposed) return;
       state = AsyncValue<FoodLogState>.error(error, stack);

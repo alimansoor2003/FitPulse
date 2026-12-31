@@ -9,9 +9,11 @@ import '../../core/widgets/keyboard_inset.dart';
 import '../../core/widgets/neon_button.dart';
 import '../../data/services/gemini_food_service.dart';
 import '../../domain/nutrition.dart';
+import '../../domain/voice_clip.dart';
 import '../../state/nutrition_providers.dart';
 import '../../state/providers.dart';
 import '../../state/settings_controller.dart';
+import 'widgets/voice_recording_view.dart';
 
 /// Opens the food logger. Returns the number of items written, or null if the
 /// sheet was dismissed without logging anything.
@@ -46,6 +48,15 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
   /// review list that mixes both.
   int _nextManualId = 1000;
 
+  bool _recording = false;
+
+  /// The recording behind the current result, kept so a busy Gemini never
+  /// costs the user saying it all again. Null when the meal was typed.
+  VoiceClip? _clip;
+
+  /// Why the last recording came to nothing, shown above the input.
+  String? _voiceNotice;
+
   @override
   void dispose() {
     _input.dispose();
@@ -54,9 +65,47 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
 
   void _parse() {
     FocusScope.of(context).unfocus();
+    _clip = null;
+    setState(() => _voiceNotice = null);
     ref
         .read(foodLogControllerProvider.notifier)
         .parse(_input.text, defaultMeal: _meal);
+  }
+
+  void _startRecording() {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _recording = true;
+      _voiceNotice = null;
+    });
+  }
+
+  void _recordingCancelled(String? notice) => setState(() {
+        _recording = false;
+        _voiceNotice = notice;
+      });
+
+  void _recordingDone(VoiceClip clip) {
+    setState(() => _recording = false);
+    _clip = clip;
+    _parseClip(clip);
+  }
+
+  void _parseClip(VoiceClip clip) => ref
+      .read(foodLogControllerProvider.notifier)
+      .parseSpoken(clip, defaultMeal: _meal);
+
+  void _retry() {
+    final VoiceClip? clip = _clip;
+    clip == null ? _parse() : _parseClip(clip);
+  }
+
+  /// Back to the input. After a spoken meal the box holds what was heard, so
+  /// one wrong word can be corrected instead of recorded again.
+  void _startOver(String? heard) {
+    if (heard != null && heard.isNotEmpty) _input.text = heard;
+    _clip = null;
+    ref.read(foodLogControllerProvider.notifier).reset();
   }
 
   /// Drops straight into the review list with one blank row - the offline and
@@ -112,7 +161,7 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
           failure: error is FoodParseException
               ? error
               : FoodParseException('$error'),
-          onRetry: _parse,
+          onRetry: _retry,
           onManual: _logManually,
           onBack: ref.read(foodLogControllerProvider.notifier).reset,
         ),
@@ -121,17 +170,24 @@ class _FoodLoggerSheetState extends ConsumerState<FoodLoggerSheet> {
           key: ValueKey<int>(review.items.hashCode),
           initial: review.items,
           onAdd: _blankItem,
+          heard: review.heard,
           onConfirm: _confirm,
-          onBack: ref.read(foodLogControllerProvider.notifier).reset,
+          onBack: () => _startOver(review.heard),
         ),
       AsyncData<FoodLogState>(value: FoodLogSubmitted(:final int count)) =>
         _SubmittedView(count: count),
+      _ when _recording => VoiceRecordingView(
+          onDone: _recordingDone,
+          onCancel: _recordingCancelled,
+        ),
       _ => _InputView(
           controller: _input,
           meal: _meal,
           aiEnabled: aiEnabled,
           onMealChanged: (MealType meal) => setState(() => _meal = meal),
+          notice: _voiceNotice,
           onParse: _parse,
+          onRecord: _startRecording,
           onManual: _logManually,
           onOpenSettings: _openSettings,
         ),
@@ -211,7 +267,9 @@ class _InputView extends StatelessWidget {
     required this.meal,
     required this.aiEnabled,
     required this.onMealChanged,
+    required this.notice,
     required this.onParse,
+    required this.onRecord,
     required this.onManual,
     required this.onOpenSettings,
   });
@@ -220,7 +278,9 @@ class _InputView extends StatelessWidget {
   final MealType meal;
   final bool aiEnabled;
   final ValueChanged<MealType> onMealChanged;
+  final String? notice;
   final VoidCallback onParse;
+  final VoidCallback onRecord;
   final VoidCallback onManual;
   final VoidCallback onOpenSettings;
 
@@ -233,15 +293,25 @@ class _InputView extends StatelessWidget {
         _SheetHeader(
           title: 'Log Food',
           subtitle: aiEnabled
-              ? 'Describe the meal and Gemini will break it down.'
+              ? 'Type the meal, or tap the mic and say it.'
               : 'Add a Gemini API key in Settings to parse meals with AI.',
           icon: Icons.restaurant_rounded,
         ),
         const SizedBox(height: 18),
         _MealChips(selected: meal, onSelect: onMealChanged),
         const SizedBox(height: 14),
+        if (notice != null) ...<Widget>[
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              notice!,
+              style: sora(12, 500, color: AppColors.warning, height: 1.4),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
           decoration: BoxDecoration(
             color: AppColors.glassFill,
             borderRadius: BorderRadius.circular(16),
@@ -249,7 +319,8 @@ class _InputView extends StatelessWidget {
           ),
           child: TextField(
             controller: controller,
-            autofocus: aiEnabled,
+            // Not over a notice: the keyboard would hide why it is there.
+            autofocus: aiEnabled && notice == null,
             enabled: aiEnabled,
             minLines: 2,
             maxLines: 4,
@@ -264,6 +335,9 @@ class _InputView extends StatelessWidget {
               contentPadding: const EdgeInsets.symmetric(vertical: 14),
               hintText: '3 eggs, 2 slices of sourdough toast, black coffee',
               hintStyle: sora(14, 400, color: AppColors.textTertiary),
+              suffixIcon: aiEnabled
+                  ? _MicOrClear(controller: controller, onRecord: onRecord)
+                  : null,
             ),
           ),
         ),
@@ -311,6 +385,45 @@ class _InputView extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// The mic while the box is empty, a clear button once it is not: a meal is
+/// either typed or spoken, so it is never unclear which one gets sent.
+class _MicOrClear extends StatelessWidget {
+  const _MicOrClear({required this.controller, required this.onRecord});
+
+  final TextEditingController controller;
+  final VoidCallback onRecord;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (BuildContext context, TextEditingValue value, _) {
+        if (value.text.isNotEmpty) {
+          return IconButton(
+            onPressed: controller.clear,
+            tooltip: 'Clear',
+            color: AppColors.textTertiary,
+            icon: const Icon(Icons.close_rounded, size: 20),
+          );
+        }
+        return IconButton(
+          onPressed: onRecord,
+          tooltip: 'Say what you ate',
+          icon: Container(
+            width: 40,
+            height: 40,
+            decoration: const BoxDecoration(
+              gradient: AppColors.accentGradient,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.mic_rounded, size: 21, color: Colors.white),
+          ),
+        );
+      },
     );
   }
 }
@@ -534,19 +647,23 @@ class _SubmittedView extends StatelessWidget {
 /// The editable list of parsed items.
 ///
 /// It takes [initial] once and then owns the values outright, in its own
-/// controllers. Nothing flows back into Riverpod until "Confirm & Log", which
+/// controllers. Nothing flows back into Riverpod until "Confirm and Log", which
 /// is what keeps typing here off the rebuild path entirely - the same lesson
 /// the workout set rows taught us.
 class _ReviewList extends StatefulWidget {
   const _ReviewList({
     super.key,
     required this.initial,
+    required this.heard,
     required this.onAdd,
     required this.onConfirm,
     required this.onBack,
   });
 
   final List<ParsedFood> initial;
+
+  /// The words behind [initial] when the meal was spoken.
+  final String? heard;
   final ParsedFood Function() onAdd;
   final Future<void> Function(List<ParsedFood>) onConfirm;
   final VoidCallback onBack;
@@ -620,6 +737,28 @@ class _ReviewListState extends State<_ReviewList> {
               : 'Fix anything that looks off, then log it.',
           icon: Icons.fact_check_rounded,
         ),
+        if (widget.heard?.isNotEmpty ?? false) ...<Widget>[
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Icon(
+                Icons.mic_rounded,
+                size: 15,
+                color: AppColors.neonCyan,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Heard: "${widget.heard}"',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: sora(12, 500, color: AppColors.textSecondary),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
         Flexible(
           child: ListView.builder(
@@ -673,7 +812,7 @@ class _ReviewListState extends State<_ReviewList> {
         ),
         const SizedBox(height: 14),
         NeonButton(
-          label: _submitting ? 'LOGGING...' : 'CONFIRM & LOG TO FITPULSE',
+          label: _submitting ? 'LOGGING...' : 'CONFIRM AND LOG',
           height: 52,
           icon: Icons.check_rounded,
           enabled: _items.isNotEmpty && !_submitting,

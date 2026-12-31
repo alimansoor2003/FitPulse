@@ -1,8 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Only used by the optional AI food parser, which posts the meal
-         text you type to the Google Gemini API. Workout data never
-         leaves the device. -->
+         text you type, or the recording you make, to the Google Gemini
+         API. Workout data never leaves the device. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Asked for the first time the mic in the food logger is tapped. Phones
+         without a microphone can still install the app. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <!-- Evening hydration and nutrition reminders. POST_NOTIFICATIONS is
          declared by flutter_local_notifications; BOOT_COMPLETED lets the
          queued reminders survive a restart. -->

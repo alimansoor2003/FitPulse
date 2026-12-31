@@ -5,6 +5,7 @@ import 'dart:io' show SocketException;
 import 'package:http/http.dart' as http;
 
 import '../../domain/nutrition.dart';
+import '../../domain/voice_clip.dart';
 
 /// Where a user creates the key this service needs. Linked from Settings.
 const String kGeminiKeyUrl = 'https://aistudio.google.com/app/apikey';
@@ -28,6 +29,15 @@ class FoodParseException implements Exception {
   String toString() => 'FoodParseException: $message';
 }
 
+/// What came back for a spoken meal.
+class SpokenMeal {
+  const SpokenMeal({required this.heard, required this.items});
+
+  /// The words the model made out, in the language they were spoken in.
+  final String heard;
+  final List<ParsedFood> items;
+}
+
 /// Turns a sentence such as "3 eggs, 2 slices of sourdough toast and a black
 /// coffee" into a list of [ParsedFood].
 ///
@@ -40,6 +50,7 @@ class GeminiFoodService {
     http.Client? client,
     this.attemptTimeout = const Duration(seconds: 12),
     this.lastAttemptTimeout = const Duration(seconds: 30),
+    this.voiceUploadAllowance = const Duration(seconds: 10),
   }) : _client = client ?? http.Client();
 
   /// Overridable so tests can drive the parser without a socket.
@@ -50,6 +61,10 @@ class GeminiFoodService {
 
   /// The last model in line gets longer: there is nothing left to switch to.
   final Duration lastAttemptTimeout;
+
+  /// Added to either timeout for a recording, which is up to 2.6 MB to upload
+  /// where a typed meal is a few hundred bytes.
+  final Duration voiceUploadAllowance;
 
   /// The models to ask, in order of preference.
   ///
@@ -109,6 +124,17 @@ class GeminiFoodService {
       'inferable use the meal named as the default below.\n'
       '- If the text describes no food at all, return an empty array.';
 
+  /// Extra rules for a recording. Writing down the words first gives the user
+  /// something to check the items against, and a noisy clip an honest way out.
+  static const String _voiceInstruction =
+      '\nThe meal is a voice recording, possibly in Arabic, English or a mix, '
+      'and possibly with background noise.\n'
+      '- heard is what the speaker said, word for word, in the language they '
+      'spoke. Use an empty string when there is no clear speech.\n'
+      '- items follows the rules above and covers only food in heard. Never '
+      'guess a food that was not said. If the speaker corrects themselves, '
+      'use the correction.';
+
   /// The structured-output contract. Gemini validates its own reply against
   /// this, which is what lets the client `jsonDecode` without defensive
   /// unwrapping of prose or markdown fences.
@@ -148,6 +174,16 @@ class GeminiFoodService {
         },
       };
 
+  static Map<String, Object?> get voiceResponseSchema => <String, Object?>{
+        'type': 'OBJECT',
+        'properties': <String, Object?>{
+          'heard': <String, Object?>{'type': 'STRING'},
+          'items': responseSchema,
+        },
+        'propertyOrdering': <String>['heard', 'items'],
+        'required': <String>['heard', 'items'],
+      };
+
   /// Parses [description] into food items.
   ///
   /// [defaultMeal] is both sent to the model as the fallback meal and used
@@ -164,6 +200,85 @@ class GeminiFoodService {
         canRetry: false,
       );
     }
+    return _ask(
+      apiKey: apiKey,
+      instruction: _systemInstruction,
+      schema: responseSchema,
+      parts: <Object>[
+        <String, Object?>{
+          'text': 'Default meal: ${defaultMeal.label}\n'
+              'The user ate: $text',
+        },
+      ],
+      read: (Object? json) {
+        final List<ParsedFood> items = _foodsFrom(json, defaultMeal);
+        if (items.isEmpty) {
+          throw const FoodParseException(
+            'No food found in that. Describe what you ate, for example '
+            '"3 eggs and two slices of toast".',
+            canRetry: false,
+          );
+        }
+        return items;
+      },
+    );
+  }
+
+  /// Listens to [clip] and breaks it into food items, in one request.
+  Future<SpokenMeal> parseSpokenMeal(
+    VoiceClip clip, {
+    required String apiKey,
+    required MealType defaultMeal,
+  }) {
+    return _ask(
+      apiKey: apiKey,
+      instruction: _systemInstruction + _voiceInstruction,
+      schema: voiceResponseSchema,
+      allowance: voiceUploadAllowance,
+      parts: <Object>[
+        <String, Object?>{
+          'inlineData': <String, Object?>{
+            'mimeType': VoiceClip.mimeType,
+            'data': base64Encode(clip.toWav()),
+          },
+        },
+        <String, Object?>{
+          'text': 'Default meal: ${defaultMeal.label}\n'
+              'The user says what they ate in the recording.',
+        },
+      ],
+      read: (Object? json) {
+        if (json is! Map<String, Object?>) {
+          throw const FoodParseException(
+            'Gemini sent a reply we could not read.',
+          );
+        }
+        final String heard = json['heard']?.toString().trim() ?? '';
+        final List<ParsedFood> items = _foodsFrom(json['items'], defaultMeal);
+        if (items.isEmpty) {
+          throw FoodParseException(
+            heard.isEmpty
+                ? 'Could not make out any words. Go back and try again a '
+                    'little closer to the phone.'
+                : 'Heard "$heard", but no food in it. Go back and say what '
+                    'you ate.',
+            canRetry: false,
+          );
+        }
+        return SpokenMeal(heard: heard, items: items);
+      },
+    );
+  }
+
+  /// Puts one question to each model in turn until one answers.
+  Future<T> _ask<T>({
+    required String apiKey,
+    required String instruction,
+    required Map<String, Object?> schema,
+    required List<Object> parts,
+    required T Function(Object? json) read,
+    Duration allowance = Duration.zero,
+  }) async {
     if (apiKey.trim().isEmpty) {
       throw const FoodParseException(
         'No Gemini API key yet. Add one in Settings, or log this meal '
@@ -171,6 +286,23 @@ class GeminiFoodService {
         canRetry: false,
       );
     }
+    // Built once: every model gets the same request, and a recording makes it
+    // too big to encode again per attempt.
+    final String body = jsonEncode(<String, Object?>{
+      'systemInstruction': <String, Object?>{
+        'parts': <Object>[
+          <String, Object?>{'text': instruction},
+        ],
+      },
+      'contents': <Object>[
+        <String, Object?>{'role': 'user', 'parts': parts},
+      ],
+      'generationConfig': <String, Object?>{
+        'responseMimeType': 'application/json',
+        'responseSchema': schema,
+        'temperature': 0.2,
+      },
+    });
 
     final Set<String> tried = <String>{};
     _ModelUnavailable? failure;
@@ -180,13 +312,13 @@ class GeminiFoodService {
       while (tried.add(_lineUp[i])) {
         _activeModel = _lineUp[i];
         try {
-          return await _send(
-            text,
+          final String reply = await _send(
+            body,
             apiKey: apiKey.trim(),
-            defaultMeal: defaultMeal,
-            timeout:
-                i == _lineUp.length - 1 ? lastAttemptTimeout : attemptTimeout,
+            timeout: allowance +
+                (i == _lineUp.length - 1 ? lastAttemptTimeout : attemptTimeout),
           );
+          return read(_payloadFrom(reply));
         } on _ModelUnavailable catch (error) {
           failure = error;
           final String? successor = error.successor;
@@ -204,39 +336,15 @@ class GeminiFoodService {
   ///
   /// Throws [_ModelUnavailable] when another model might still answer, and
   /// [FoodParseException] when none would (no network, a refused key).
-  Future<List<ParsedFood>> _send(
-    String text, {
+  Future<String> _send(
+    String body, {
     required String apiKey,
-    required MealType defaultMeal,
     required Duration timeout,
   }) async {
     // The key travels as a header, not a query parameter, so it cannot be
     // captured by anything that logs request URLs.
     final Uri uri =
         Uri.https(_host, '/v1beta/models/$_activeModel:generateContent');
-    final String body = jsonEncode(<String, Object?>{
-      'systemInstruction': <String, Object?>{
-        'parts': <Object>[
-          <String, Object?>{'text': _systemInstruction},
-        ],
-      },
-      'contents': <Object>[
-        <String, Object?>{
-          'role': 'user',
-          'parts': <Object>[
-            <String, Object?>{
-              'text': 'Default meal: ${defaultMeal.label}\n'
-                  'The user ate: $text',
-            },
-          ],
-        },
-      ],
-      'generationConfig': <String, Object?>{
-        'responseMimeType': 'application/json',
-        'responseSchema': responseSchema,
-        'temperature': 0.2,
-      },
-    });
 
     final http.Response response;
     try {
@@ -270,7 +378,11 @@ class GeminiFoodService {
       final int code = response.statusCode;
       final FoodParseException reason = _httpFailure(response);
       // Overload and quota are per model, and so is retirement.
-      if (code == 404 || code == 429 || code >= 500) {
+      // So is refusing audio, which arrives as a 400 naming the modality.
+      final bool deaf = code == 400 &&
+          RegExp('modality|audio', caseSensitive: false)
+              .hasMatch(response.body);
+      if (code == 404 || code == 429 || code >= 500 || deaf) {
         throw _ModelUnavailable(
           reason,
           successor: _replacementModelFrom(response),
@@ -279,7 +391,7 @@ class GeminiFoodService {
       throw reason;
     }
 
-    return _itemsFrom(response.body, defaultMeal: defaultMeal);
+    return response.body;
   }
 
   /// The successor model named in a deprecation 404, if there is one.
@@ -346,7 +458,8 @@ class GeminiFoodService {
     }
   }
 
-  List<ParsedFood> _itemsFrom(String responseBody, {required MealType defaultMeal}) {
+  /// Unwraps the envelope around the model's own JSON.
+  Object? _payloadFrom(String responseBody) {
     final Object? envelope;
     try {
       envelope = jsonDecode(responseBody);
@@ -401,22 +514,23 @@ class GeminiFoodService {
       );
     }
 
-    final Object? items;
     try {
-      items = jsonDecode(payload.toString());
+      return jsonDecode(payload.toString());
     } on FormatException {
       throw const FoodParseException(
         'Gemini did not return valid JSON. Try again, or log it manually.',
       );
     }
+  }
+
+  List<ParsedFood> _foodsFrom(Object? items, MealType defaultMeal) {
     if (items is! List) {
       throw const FoodParseException(
         'Gemini did not return a list of foods. Try rephrasing it.',
       );
     }
-
     int nextId = 0;
-    final List<ParsedFood> parsed = <ParsedFood>[
+    return <ParsedFood>[
       for (final Object? item in items)
         if (item is Map<String, Object?>)
           ParsedFood.fromJson(
@@ -425,15 +539,6 @@ class GeminiFoodService {
             fallbackMeal: defaultMeal,
           ),
     ];
-
-    if (parsed.isEmpty) {
-      throw const FoodParseException(
-        'No food found in that. Describe what you ate, for example '
-        '"3 eggs and two slices of toast".',
-        canRetry: false,
-      );
-    }
-    return parsed;
   }
 }
 

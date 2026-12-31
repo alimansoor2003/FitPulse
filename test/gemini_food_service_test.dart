@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show SocketException;
+import 'dart:typed_data';
 
 import 'package:fitpulse/data/services/gemini_food_service.dart';
 import 'package:fitpulse/domain/nutrition.dart';
+import 'package:fitpulse/domain/voice_clip.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -440,6 +442,96 @@ void main() {
         throwsA(isA<FoodParseException>()),
       );
       expect(called, isFalse);
+    });
+  });
+
+  group('parseSpokenMeal', () {
+    final VoiceClip clip =
+        VoiceClip(Uint8List.fromList(List<int>.filled(32000, 40)));
+    final Map<String, Object?> eggs = <String, Object?>{
+      'name': 'Eggs',
+      'mealType': 'Lunch',
+      'calories': 210,
+      'proteinG': 18,
+      'carbsG': 1,
+      'fatG': 15,
+    };
+
+    Future<SpokenMeal> speak(GeminiFoodService service) {
+      addTearDown(service.dispose);
+      return service.parseSpokenMeal(
+        clip,
+        apiKey: key,
+        defaultMeal: MealType.lunch,
+      );
+    }
+
+    test('sends the recording as WAV and returns what was heard', () async {
+      late http.Request sent;
+      final SpokenMeal meal = await speak(serviceReturning(
+        geminiEnvelope(<String, Object?>{
+          'heard': 'three eggs',
+          'items': <Object>[eggs],
+        }),
+        onRequest: (http.Request r) => sent = r,
+      ));
+
+      expect(meal.heard, 'three eggs');
+      expect(meal.items.single.calories, 210);
+
+      final Map<String, Object?> body =
+          jsonDecode(sent.body) as Map<String, Object?>;
+      final List<Object?> parts =
+          ((body['contents']! as List<Object?>).single!
+              as Map<String, Object?>)['parts']! as List<Object?>;
+      final Map<String, Object?> audio = (parts.first!
+          as Map<String, Object?>)['inlineData']! as Map<String, Object?>;
+      expect(audio['mimeType'], 'audio/wav');
+      expect(base64Decode(audio['data']! as String), clip.toWav());
+      expect(sent.url.toString(), isNot(contains(key)));
+    });
+
+    test('tells unclear speech from speech without food', () async {
+      Future<String> failure(String heard) async {
+        try {
+          await speak(serviceReturning(geminiEnvelope(<String, Object?>{
+            'heard': heard,
+            'items': <Object>[],
+          })));
+        } on FoodParseException catch (e) {
+          expect(e.canRetry, isFalse);
+          return e.message;
+        }
+        fail('expected a FoodParseException');
+      }
+
+      expect(await failure(''), contains('Could not make out'));
+      expect(await failure('good morning'), contains('"good morning"'));
+    });
+
+    test('moves on from a model that is busy or cannot hear', () async {
+      final List<String> asked = <String>[];
+      final SpokenMeal meal = await speak(GeminiFoodService(
+        client: MockClient((http.Request request) async {
+          asked.add(request.url.path);
+          if (asked.length == 1) return http.Response('{}', 503);
+          if (asked.length == 2) {
+            return http.Response(
+              '{"error":{"message":"Audio input modality is not enabled"}}',
+              400,
+            );
+          }
+          return http.Response(
+            geminiEnvelope(<String, Object?>{
+              'heard': 'eggs',
+              'items': <Object>[eggs],
+            }),
+            200,
+          );
+        }),
+      ));
+      expect(asked.toSet(), hasLength(3));
+      expect(meal.items, hasLength(1));
     });
   });
 }
